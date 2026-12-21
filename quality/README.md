@@ -29,6 +29,8 @@ The same AI with a one-line prompt and none of our rules is in [plain-chatbot](r
 
 The engine, the AI and the voice are the real ones, running in real time. The phone line is simulated, so that every version gets exactly the same call: the caller's sound is a tone, and their words arrive a fixed 0.7 s after they stop.
 
+On a real phone call, on December 21, 2026, she answered in 2.06 s (median of 11 answers). The caller's words took 1.08 s of that to arrive.
+
 ## Run them
 
 ```bash

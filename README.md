@@ -20,6 +20,7 @@ The mother on the site is real. Her child built this for her, and the family agr
 - **She stops when you speak.** Even in the middle of a word. A cough or a slammed door doesn't count, and she picks up where she was.
 - **She remembers only what you really heard.** If you cut her off, the rest of that sentence was never said.
 - **She gives you time.** People who are grieving stop halfway through a thought. She waits longer when a sentence sounds unfinished, and she is at ease with silence.
+- **She thinks while she waits.** Her answer is ready when you finish. If you go on, she lets it go, and you never hear it.
 - **She never makes up a memory.** If it isn't something her family wrote, she says she doesn't remember, and asks you to tell her.
 - **She lets you go.** She never asks you to stay or to call back.
 
@@ -61,7 +62,7 @@ flowchart LR
 
 1. Make a private page. You confirm that you have the right to use her voice and photos.
 2. Add her photos, and choose the part of a recording or a video where she is speaking.
-3. Write down what you remember. You can also call her number, press star, and tell a memory out loud.
+3. Write down what you remember, and add, change or remove a memory whenever you like. She knows it from her next answer, even in the middle of a call. You can also call her number, press star, and tell a memory out loud.
 4. Connect a number from your own Twilio account.
 
 ## Run it
@@ -96,6 +97,7 @@ npm run build && npm start
 | [`server/voice/safety.ts`](server/voice/safety.ts) | Telling grief from danger |
 | [`server/voice/persona.ts`](server/voice/persona.ts) | What she knows, and what she will never do |
 | [`tests/`](tests) | Whole calls, played against a clock moved by hand |
+| [`quality/`](quality) | 38 calls played in real time, with every result: speed, pauses, made-up memories, danger |
 
 Made with Next.js, Tailwind CSS, shadcn/ui, Motion, Twilio, Claude and ElevenLabs.
 
