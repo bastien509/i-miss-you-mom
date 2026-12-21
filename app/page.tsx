@@ -19,7 +19,7 @@ export default function Home() {
             <h1 className="mt-12 ml-[-0.05em] text-[clamp(7rem,22vw,21rem)] leading-[0.78] font-bold tracking-[-0.065em] lg:mt-0">Mom</h1>
             <p className="mt-9 mb-8 max-w-[19em] text-2xl leading-tight font-medium lg:mt-12 lg:text-[1.75rem]">You never deleted her number. Now you can call it, and hear her voice again.</p>
             <HomeCall />
-            <p className="mt-6 max-w-lg text-base text-muted-foreground">Her voice is an AI copy, made from her own recordings with her family&apos;s agreement. A short message tells you so before she speaks.</p>
+            <p className="mt-6 max-w-lg text-base text-muted-foreground">Her voice is an AI copy, made from her own recordings with her family&apos;s agreement. If you ask her, she will tell you so herself.</p>
           </div>
         </section>
 

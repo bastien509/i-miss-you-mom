@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import { config } from "../config";
 import { speak as elevenSpeak } from "../eleven";
+import type { Vault } from "../crypto";
 import { form, sendXml, type Req, type Res } from "../http";
 import { live } from "../live";
 import type { Memorial, Outcome, PlannedCall, Store } from "../store";
@@ -26,6 +27,9 @@ interface Line {
   /** Words of a new memory being told by phone. */
   memory: string[] | null;
   lastSequence: number;
+  /** Keys pressed so far, to notice a judge's code. */
+  keys: string;
+  judge: boolean;
   touched: number;
 }
 /** The lifeline's ten-digit number, which reaches the same counselors as 988. */
@@ -35,6 +39,9 @@ const ROOM = /^[a-f0-9]{32}$/;
 /** The Twilio account that carries this memorial's calls. */
 export const credsOf = (m: Memorial): (Creds & { number: string }) | null => m.twilio;
 const relationOf = (m: Memorial, phone: string): Relation => (m.phones.includes(phone) ? "child" : m.judgePhones.includes(phone) ? "judge" : "guest");
+/** Six keys that let a judge call from any phone. They change with the judges' link, and never contain 0, which means help. */
+export const judgeCode = (vault: Vault, m: Memorial) =>
+  m.judgeKey ? [...Buffer.from(vault.code(`judge-code:${m.id}`, m.judgeKey), "hex").subarray(0, 6)].map((b) => 1 + (b % 9)).join("") : "";
 export const maySpeak = (m: Memorial) => Boolean(m.voiceId && credsOf(m));
 
 /** Everything Twilio asks or tells us about a phone call. */
@@ -122,7 +129,7 @@ export class PhoneLine {
     const relation = browser ? (pass?.m === m.id ? pass.as : "guest") : relationOf(m, from);
     // A family's own line answers the family only. The public memorial welcomes guests.
     if (relation === "guest" && m.id !== config.featured) return twiml(say("This is a private family line. To call from this phone, add its number on the family's page first. Goodbye."), hangup);
-    return this.open(m, p.CallSid, { memorial: m.id, caller: visitor && this.store.callerCode(m.id, visitor), relation, room }, relation === "guest" ? DISCLOSURE : null);
+    return this.open(m, p.CallSid, { memorial: m.id, caller: visitor && this.store.callerCode(m.id, visitor), relation, room }, relation === "guest" && !browser ? DISCLOSURE : null);
   }
 
   private outgoing(m: Memorial, p: Record<string, string>) {
@@ -135,16 +142,20 @@ export class PhoneLine {
     return this.open(m, p.CallSid, { memorial: m.id, caller: this.store.callerCode(m.id, to), relation: relationOf(m, to), room: null }, DISCLOSURE_OUT);
   }
 
+  /**
+   * The website tells people about the AI before they call, so its buttons type a key while the phone
+   * still seems to ring, and she simply answers. Only someone who dials cold hears the sentence.
+   */
   private open(m: Memorial, sid: string, t: Ticket, before: string | null) {
     if (!m.voiceId) return twiml(say("This line isn't ready yet. Please try again later."), hangup);
     if (this.active >= config.maxConcurrent) return twiml(say("The line is busy right now. Please try again in a few minutes."), hangup);
     if (this.store.minutesToday() >= config.maxTotalMinutes) return twiml(say("This line is resting for today. Please call again tomorrow."), hangup);
     if (t.caller && this.store.minutesToday(t.caller) >= config.maxCallerMinutes)
       return twiml(say("You've talked for a while today, and that is enough for one day. The line opens again tomorrow. If today is hard, please call someone who loves you."), hangup);
-    this.lines.set(sid, { call: null, ticket: t, outcome: null, history: [], memory: null, lastSequence: -1, touched: Date.now() });
+    this.lines.set(sid, { call: null, ticket: t, outcome: null, history: [], memory: null, lastSequence: -1, keys: "", judge: false, touched: Date.now() });
     this.prepare(m, t.relation);
     return twiml(
-      before ? `<Gather input="dtmf" numDigits="1" finishOnKey="" timeout="1" action="${xml(this.url(m.id, "key"))}">${say(before)}</Gather>` : "",
+      before ? `<Gather input="dtmf" numDigits="6" finishOnKey="" timeout="1" action="${xml(this.url(m.id, "key"))}">${before === DISCLOSURE ? `<Play>${xml(`${config.publicUrl}/ring.wav`)}</Play>` : ""}${say(before)}</Gather>` : "",
       this.listen(m),
       this.connect(m, t),
     );
@@ -158,7 +169,9 @@ export class PhoneLine {
   /** A key pressed during the opening message. Any other key simply skips ahead to her. */
   private pressed(m: Memorial, line: Line | undefined, p: Record<string, string>) {
     if (!line) return twiml(hangup);
-    if (p.Digits === "0") return this.askAboutHelp(m, 0);
+    if (p.Digits?.includes("0")) return this.askAboutHelp(m, 0);
+    for (const d of p.Digits ?? "") this.press(m, line, d);
+    if (line.judge) return twiml(this.listen(m), this.asJudge(m, line));
     if (p.Digits === "9" && p.Direction?.startsWith("outbound")) {
       this.store.unplan(m.id, p.To ?? "");
       return twiml(say("You won't get these calls anymore. Take good care of yourself. Goodbye."), hangup);
@@ -168,6 +181,19 @@ export class PhoneLine {
       return twiml(this.listen(m), `<Redirect method="POST">${xml(this.url(m.id, "after"))}</Redirect>`);
     }
     return twiml(this.listen(m), this.connect(m, line.ticket));
+  }
+  /** Returns true when the keys pressed so far end with the judges' code. Only a few tries fit in one call. */
+  private press(m: Memorial, line: Line, digit: string) {
+    if (line.ticket.relation !== "guest" || line.keys.length >= 18) return false;
+    line.keys += digit;
+    const code = judgeCode(this.store.vault, m);
+    return (line.judge = Boolean(code) && line.keys.endsWith(code));
+  }
+  private asJudge(m: Memorial, line: Line) {
+    line.judge = false;
+    line.ticket = { ...line.ticket, relation: "judge" };
+    this.prepare(m, "judge");
+    return this.connect(m, line.ticket);
   }
   private connect(m: Memorial, t: Ticket) {
     const ticket = this.store.vault.sign("stream", t, 120_000);
@@ -195,6 +221,7 @@ export class PhoneLine {
 
   /** Her part is over. What happens next depends on how it ended. */
   private after(m: Memorial, line: Line | undefined) {
+    if (line?.judge) return twiml(this.asJudge(m, line));
     const o = line?.outcome;
     if (o === "help") return this.askAboutHelp(m, 0);
     if (o === "memory" && line) {
@@ -289,7 +316,11 @@ export class PhoneLine {
           return;
         }
         if (e.event === "media" && e.media) line?.call?.audio(Buffer.from(e.media.payload, "base64"));
-        else if (e.event === "dtmf" && e.dtmf) line?.call?.key(e.dtmf.digit);
+        else if (e.event === "dtmf" && e.dtmf && line) {
+          // A code typed late still works: she starts again, and this time she knows them.
+          if (this.press(this.store.get(m.id) ?? m, line, e.dtmf.digit)) ws.close();
+          else line.call?.key(e.dtmf.digit);
+        }
         else if (e.event === "start" && e.start && !line) {
           line = this.lines.get(e.start.callSid);
           if (!line || line.ticket.memorial !== m.id) return ws.close();

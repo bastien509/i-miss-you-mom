@@ -52,7 +52,7 @@ flowchart LR
 
 ## Built with care
 
-- **Honest.** A stranger who dials the number hears first that this is an AI voice. If anyone sincerely asks whether she is real, she tells the truth.
+- **Honest.** The site says that this is an AI voice before you call, and a stranger who dials the number without seeing it hears so first. If anyone sincerely asks whether she is real, she tells the truth.
 - **Safe.** If a caller sounds in danger, her voice stops at once. A plain voice takes over and offers the 988 Suicide & Crisis Lifeline. This check runs before the AI sees a word, and it knows "I didn't want you to die" from "I want to die".
 - **Limited on purpose.** Ten minutes a call, twenty minutes a day.
 - **Private.** We keep no recording and no transcript of calls. Photos, memories, phone numbers and keys are encrypted on disk.

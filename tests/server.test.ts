@@ -79,6 +79,17 @@ const hook = async (path: string, p: Record<string, string>, token = TOKEN) => {
   return { status: r.status, text: await r.text() };
 };
 
+/** A whole call, spoken over a real socket. */
+const connect = async (sid: string, xml: string) => {
+  const path = xml.match(/url="ws[^"]*(\/voice\/stream\/[^"]+)"/)![1];
+  const ws = new WebSocket(base.replace("http", "ws") + path);
+  const got: { event: string }[] = [];
+  ws.on("message", (d) => got.push(JSON.parse(d.toString())));
+  await new Promise((r, j) => ws.once("open", r).once("error", j));
+  ws.send(JSON.stringify({ event: "start", start: { streamSid: "MZ", callSid: sid } }));
+  return { ws, got, path, closed: new Promise((r) => ws.once("close", r)) };
+};
+
 describe("the phone line", () => {
   it("refuses a webhook that Twilio didn't sign", async () => {
     const m = make();
@@ -91,7 +102,12 @@ describe("the phone line", () => {
     expect(family.indexOf("<Transcription")).toBeLessThan(family.indexOf("<Connect>"));
     config.featured = m.id;
     const guest = (await hook(`/voice/${m.id}/incoming`, { CallSid: "CA21", From: "+15559990000" })).text;
-    expect(guest.indexOf("A.I. voice")).toBeGreaterThan(0);
+    expect(guest.indexOf("ring.wav")).toBeLessThan(guest.indexOf("A.I. voice"));
+    // The site's own button types a key while it rings: straight to her, with nothing said first.
+    const site = (await hook(`/voice/${m.id}/key`, { CallSid: "CA21", Digits: "1" })).text;
+    expect(site).toContain("<Connect>");
+    expect(site).not.toContain("<Say");
+    expect((await hook(`/voice/${m.id}/incoming`, { CallSid: "CA22", From: "client:visitor" })).text).not.toContain("<Say");
     expect(guest.indexOf("A.I. voice")).toBeLessThan(guest.indexOf("<Connect>"));
     config.featured = "";
   });
@@ -127,31 +143,21 @@ describe("the phone line", () => {
     expect((await hook(`/voice/${m.id}/incoming`, { CallSid: "CA7", From: "+15551230000" })).text).toContain("enough for one day");
   });
 
-  /** A whole call, spoken over a real socket. */
-  const connect = async (id: string, sid: string, xml: string) => {
-    const path = xml.match(/url="ws[^"]*(\/voice\/stream\/[^"]+)"/)![1];
-    const ws = new WebSocket(base.replace("http", "ws") + path);
-    const got: { event: string }[] = [];
-    ws.on("message", (d) => got.push(JSON.parse(d.toString())));
-    await new Promise((r, j) => ws.once("open", r).once("error", j));
-    ws.send(JSON.stringify({ event: "start", start: { streamSid: "MZ", callSid: sid } }));
-    return { ws, got, path, closed: new Promise((r) => ws.once("close", r)) };
-  };
   it("speaks, listens, and hands over to a real person when it matters", async () => {
     const m = make();
     const { text } = await hook(`/voice/${m.id}/incoming`, { CallSid: "CA8", From: "+15551230000" });
-    const c = await connect(m.id, "CA8", text);
+    const c = await connect("CA8", text);
     await vi.waitFor(() => expect(c.got.some((e) => e.event === "media")).toBe(true));
     expect(spokenIds).toContain("voice-1");
     // The same link can't be used twice.
-    await expect(connect(m.id, "CA8", text)).rejects.toThrow();
+    await expect(connect("CA8", text)).rejects.toThrow();
     await hook(`/voice/${m.id}/words`, { CallSid: "CA8", TranscriptionEvent: "transcription-content", Final: "true", SequenceId: "2", TranscriptionData: '{"transcript":"I want to die"}' });
     await c.closed;
     const after = await hook(`/voice/${m.id}/after`, { CallSid: "CA8" });
     expect(after.text).toContain("not a mother&apos;s voice");
     expect((await hook(`/voice/${m.id}/help?n=1`, { CallSid: "CA8", Digits: "1" })).text).toContain("<Dial");
     const back = await hook(`/voice/${m.id}/help?n=1`, { CallSid: "CA8", Digits: "2" });
-    const again = await connect(m.id, "CA8", back.text);
+    const again = await connect("CA8", back.text);
     await vi.waitFor(() => expect(again.got.some((e) => e.event === "media")).toBe(true));
     again.ws.close();
     await again.closed;
@@ -220,6 +226,21 @@ describe("the family page", () => {
     // A judge's checked phone is known afterwards, as a judge and not as family.
     await call(`/api/m/${m.id}/phone/check?as=judge`, { cookie, body: { phone: "+14155550199", code: "123456" } });
     expect(store.get(m.id)).toMatchObject({ judgePhones: ["+14155550199"], phones: ["+15551230000"] });
+    // Any phone becomes a judge's with the code: in the opening message, or later in the call.
+    const { code } = JSON.parse(seen) as { code: string };
+    expect(code).toMatch(/^[1-9]{6}$/);
+    const relation = (x: string) => store.vault.verify<{ relation: string }>("stream", x.match(/stream\/([^"]+)"/)![1])!.relation;
+    const start = await hook(`/voice/${m.id}/incoming`, { CallSid: "CA31", From: "+15558880000" });
+    expect(start.text).toContain("<Say");
+    expect(relation(start.text)).toBe("guest");
+    expect(relation((await hook(`/voice/${m.id}/key`, { CallSid: "CA31", Digits: code })).text)).toBe("judge");
+    await hook(`/voice/${m.id}/incoming`, { CallSid: "CA32", From: "+15558880001" });
+    expect(relation((await hook(`/voice/${m.id}/key`, { CallSid: "CA32", Digits: "111111" })).text)).toBe("guest");
+    const c = await connect("CA32", (await hook(`/voice/${m.id}/key`, { CallSid: "CA32", Digits: "2" })).text);
+    for (const digit of code) c.ws.send(JSON.stringify({ event: "dtmf", dtmf: { digit } }));
+    await c.closed;
+    expect(relation((await hook(`/voice/${m.id}/after`, { CallSid: "CA32" })).text)).toBe("judge");
+    expect((await hook(`/voice/${m.id}/key`, { CallSid: "CA32", Digits: "0" })).text).toContain("<Gather");
     // Closing the link shuts everything at once.
     await call(`/api/m/${m.id}/judges`, { method: "DELETE", cookie: m.cookie });
     expect((await call(`/api/m/${m.id}?as=judge`, { cookie })).status).toBe(403);
@@ -242,7 +263,11 @@ describe("the family page", () => {
     expect((await sharp(file).metadata()).format).toBe("webp");
     expect(file.includes("HIDDEN")).toBe(false);
     const disk = [readFileSync(join(dir, "mom.db")), readFileSync(join(dir, "mom.db-wal")), ...readdirSync(join(dir, "files", m.id)).map((f) => readFileSync(join(dir, "files", m.id, f)))];
-    for (const d of disk) for (const s of ["SECRET SOUP", TOKEN, "+15551230000", m.key, "WEBP"]) expect(d.includes(s)).toBe(false);
+    for (const d of disk) for (const s of ["SECRET SOUP", TOKEN, "+15551230000", m.key]) expect(d.includes(s)).toBe(false);
+    // A readable picture would start with these letters. Looked for only there: anywhere else, four letters can appear by chance.
+    const saved = readFileSync(join(dir, "files", m.id, `${photos[0].id}.webp`));
+    expect(saved.subarray(0, 4).toString("latin1")).not.toBe("RIFF");
+    expect(saved.includes(file.subarray(0, 64))).toBe(false);
   });
   it("refuses files that aren't photos or sound", async () => {
     const m = make();
@@ -300,6 +325,8 @@ describe("Mom calls you", () => {
     config.featured = m.id;
     expect((await call(`/api/m/${m.id}/ring`, { body: { pass: "x.y" } })).status).toBe(403);
     expect((await call(`/api/m/${m.id}/phone/code`, { body: { phone: "+442079460000" } })).status).toBe(422);
+    expect((await call(`/api/m/${m.id}/phone/code`, { body: { phone: "+18095550123" } })).status).toBe(422);
+    expect((await call(`/api/m/${m.id}/phone/code`, { cookie: m.cookie, body: { phone: "+18095550123" } })).status).toBe(200);
     expect((await call(`/api/m/${m.id}/phone/code`, { body: { phone: "+1 (415) 555-0123" } })).status).toBe(200);
     expect((await call(`/api/m/${m.id}/phone/check`, { body: { phone: "+14155550123", code: "000000" } })).status).toBe(422);
     const { pass } = (await (await call(`/api/m/${m.id}/phone/check`, { body: { phone: "+14155550123", code: "123456" } })).json()) as { pass: string };

@@ -22,6 +22,8 @@ export interface Memorial {
   memories: Memory[];
   /** Set on the judges' page, so every request there counts as a judge's. */
   as?: "judge";
+  /** Typed during a phone call, so she knows a judge on any phone. */
+  code?: string;
 }
 /** The address of something about her, for whoever is looking. */
 export const about = (m: Pick<Memorial, "id" | "as">, what: string) => `/m/${m.id}/${what}${m.as ? `?as=${m.as}` : ""}`;

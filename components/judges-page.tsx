@@ -6,7 +6,7 @@ import { Portrait } from "@/components/portrait";
 import { RingMe } from "@/components/ring-me";
 import { Footer, Row, Section } from "@/components/site-bits";
 import { Button } from "@/components/ui/button";
-import { api, pretty, say, type Memorial } from "@/lib/api";
+import { api, say, type Memorial } from "@/lib/api";
 
 /** A private invitation: judges call her as her child would, with the real memories the family chose. */
 export function JudgesPage({ id }: { id: string }) {
@@ -50,7 +50,7 @@ export function JudgesPage({ id }: { id: string }) {
           <div className="lg:order-2"><Portrait /></div>
           <div className="flex flex-col justify-end px-5 pt-10 pb-10 md:px-12 lg:pt-28 lg:pb-12">
             <h1 className="text-[clamp(3rem,6.4vw,6.5rem)] leading-[0.92] font-bold tracking-[-0.05em]">For this call, she is your mother</h1>
-            <p className="mt-7 mb-8 max-w-[30em] text-xl text-muted-foreground">She will speak to you as she spoke to her own child, with real memories. Allow your microphone, say hello, and tell her about your day.</p>
+            <p className="mt-7 mb-8 max-w-[30em] text-xl text-muted-foreground">She will speak to you as she spoke to her own child, with real memories. Say hello, and tell her about your day.</p>
             <CallPanel m={m} />
             <p className="mt-6 max-w-lg text-base text-muted-foreground">Her voice is an AI copy, made from her own recording with her family&apos;s agreement. Thank you for being gentle with it.</p>
           </div>
@@ -77,8 +77,7 @@ export function JudgesPage({ id }: { id: string }) {
         </Section>
 
         {m && (
-          <Section id="phone" title="Use your own phone" intro="Type the code Twilio sends you, and she can ring you. After that, you can also call her number from that phone and she will know you. Phones in the US and Canada only.">
-            {m.number && <p className="mb-6 text-3xl font-bold tabular-nums">{pretty(m.number)}</p>}
+          <Section id="phone" title="Let her call you" intro="Type the code Twilio sends you, and she can ring you. After that she knows your phone, with no code to type. Phones in the US and Canada only.">
             <RingMe m={m} />
           </Section>
         )}

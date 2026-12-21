@@ -49,19 +49,8 @@ export function CallPanel({ m }: { m: Memorial | null | undefined }) {
               <div className="h-14 w-72 animate-pulse rounded-full bg-secondary" />
             ) : m?.ready && m.number ? (
               <>
-                {m.as ? (
-                  // A judge's phone is only known after a check, so the browser comes first here.
-                  <div className="flex flex-wrap gap-3">
-                    <Button variant="call" size="big" onClick={call.start}>
-                      <Mic /> {call.status === "ended" ? "Talk again" : "Talk with her now"}
-                    </Button>
-                    <Button variant="line" size="big" nativeButton={false} render={<a href="#phone" />}>
-                      <Phone /> Use my phone
-                    </Button>
-                  </div>
-                ) : (
                 <div className="flex flex-wrap gap-3">
-                  <Button variant="call" size="big" nativeButton={false} render={<a href={`tel:${m.number}`} />}>
+                  <Button variant="call" size="big" nativeButton={false} render={<a href={`tel:${m.number}${m.code ? `,${m.code}` : ",1"}`} />}>
                     <Phone /> Call {pretty(m.number)}
                   </Button>
                   {m.browser && (
@@ -70,6 +59,10 @@ export function CallPanel({ m }: { m: Memorial | null | undefined }) {
                     </Button>
                   )}
                 </div>
+                {m.code && (
+                  <p className="mt-4 max-w-lg">
+                    Dialing by hand? While it rings, type <strong className="font-semibold tabular-nums">{m.code}</strong> and she will know you. The button above types it for you.
+                  </p>
                 )}
                 {call.status === "ended" && !call.error && <p className="mt-4 text-xl font-medium">The call has ended. Be gentle with yourself today.</p>}
               </>

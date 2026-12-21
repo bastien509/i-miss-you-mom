@@ -6,13 +6,15 @@ import { cleanPhoto, voiceClip } from "./media";
 import { newId, same } from "./crypto";
 import type { Memorial, Memory, Store } from "./store";
 import * as twilio from "./twilio";
-import { credsOf, maySpeak, type PhoneLine } from "./voice/line";
+import { credsOf, judgeCode, maySpeak, type PhoneLine } from "./voice/line";
 import type { Relation } from "./voice/persona";
 
 const text = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
 const PHONE = /^\+\d{8,15}$/;
-/** The public memorial only calls the United States and Canada, so nobody can run up a bill. */
-const mayRing = (m: Memorial, phone: string) => m.id !== config.featured || /^\+1[2-9]\d{9}$/.test(phone);
+/** Numbers that start with +1 but are not in the United States or Canada, and cost much more to call. */
+const FAR = /^\+1(?:242|246|264|268|284|345|441|473|649|658|664|721|758|767|784|809|829|849|868|869|876)/;
+/** The public memorial only calls guests in the United States and Canada, so nobody can run up a bill. Family may be anywhere. */
+const mayRing = (m: Memorial, phone: string, role: Relation) => m.id !== config.featured || role === "child" || (/^\+1[2-9]\d{9}$/.test(phone) && !FAR.test(phone));
 
 export class Api {
   constructor(private store: Store, private line: PhoneLine) {}
@@ -40,7 +42,7 @@ export class Api {
   }
   /** What a judge sees: the same page as a guest, with the memories the family chose for them. */
   private judge(m: Memorial) {
-    return { ...this.open(m), as: "judge", memories: m.memories.filter((x) => x.judges !== false).map((x) => ({ id: x.id, text: x.text })) };
+    return { ...this.open(m), as: "judge", code: judgeCode(this.store.vault, m), memories: m.memories.filter((x) => x.judges !== false).map((x) => ({ id: x.id, text: x.text })) };
   }
   private full(m: Memorial) {
     return {
@@ -140,7 +142,7 @@ export class Api {
       limit(req, "code", 4, 3_600_000);
       const phone = text(b.phone, 20).replace(/[\s().-]/g, "");
       if (!PHONE.test(phone)) throw new HttpError(422, "Write the number with its country code, like +1 914 555 0123.");
-      if (!mayRing(m, phone)) throw new HttpError(422, "This memorial can only call phones in the United States and Canada.");
+      if (!mayRing(m, phone, role)) throw new HttpError(422, "This memorial can only call phones in the United States and Canada.");
       try {
         await twilio.sendCode(creds, service, phone, b.channel === "call" ? "call" : "sms");
       } catch (e) {
