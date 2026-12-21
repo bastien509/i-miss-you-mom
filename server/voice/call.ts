@@ -53,7 +53,11 @@ export class MomCall {
   private speechStop = new AbortController();
   private pending: string[] = [];
   private partial = "";
+  /** When the caller's voice was last heard, and when words last arrived. The words always come later. */
   private heardAt = 0;
+  private wordsAt = 0;
+  /** The caller's voice was heard since her last answer. */
+  private voiced = false;
   private quietSince = 0;
   private quietStep = 0;
   private suspectAt: number | null = null;
@@ -87,6 +91,7 @@ export class MomCall {
     const now = this.now();
     if (change === "start") {
       this.heardAt = now;
+      this.voiced = true;
       this.show("you");
       // She stops at the first sound of a voice, and waits to see if it was really a word.
       if (this.player.busy(now) && !this.player.paused && !this.outcome) {
@@ -116,7 +121,9 @@ export class MomCall {
       this.interrupt(now);
     }
     this.everSpoke = true;
-    this.heardAt = now;
+    this.wordsAt = now;
+    // Her patience runs from the caller's voice. A voice too quiet to notice is timed from its words.
+    if (!this.voiced || now - this.heardAt > 3000) this.heardAt = now;
     this.quietStep = 0;
     if (final) {
       this.pending.push(t);
@@ -153,7 +160,7 @@ export class MomCall {
     if (busy) return;
     if (!this.ear.speaking && (this.pending.length || this.partial)) {
       const wait = this.partial ? 1900 : patience(this.pending.join(" "));
-      if (now - this.heardAt >= wait) this.answer();
+      if (now - this.heardAt >= wait && now - this.wordsAt >= (this.partial ? 1200 : 200)) this.answer();
       return;
     }
     if (this.ear.speaking) this.quietSince = now;
@@ -211,6 +218,7 @@ export class MomCall {
 
   private answer() {
     const said = [...this.pending, this.partial].filter(Boolean).join(" ");
+    this.voiced = false;
     this.pending = [];
     this.partial = "";
     this.player.reset();

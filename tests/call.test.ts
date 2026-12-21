@@ -120,6 +120,19 @@ describe("a call", () => {
     expect(s.seen[0].at(-1)!.content).toBe("I wanted to tell you that I had a daughter.");
   });
 
+  it("counts her patience from the caller's voice, so late words don't make them wait twice", async () => {
+    const s = setup(["Yes."]);
+    s.call.start("MZ1");
+    await s.run(2000);
+    await s.run(1000, loud);
+    await s.run(1100);
+    s.call.text("I kept your radio.", true);
+    await s.run(100);
+    expect(s.call.history.at(-1)?.content).toBe("Hi, baby. It's Mom.");
+    await s.run(200);
+    expect(s.call.history.at(-1)?.content).toBe("Yes.");
+  });
+
   it("says a real goodbye before the line closes", async () => {
     const s = setup([{ text: "Go well, baby. Sleep well.", tool: "say_goodbye" }]);
     s.call.start("MZ1");
