@@ -300,6 +300,7 @@ export class PhoneLine {
           maxMs: config.maxCallMinutes * 60_000,
           canRecord: t.relation === "child",
           history,
+          pace: config.logPace ? (ms) => console.log(`[pace] words ${ms.words} ms, answer ${ms.answer} ms`) : undefined,
         });
       const beat = setInterval(() => line?.call?.tick(), 40);
       const early = setTimeout(() => !line && ws.close(), 10_000);

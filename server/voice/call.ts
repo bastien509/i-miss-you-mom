@@ -19,8 +19,12 @@ export interface CallDeps {
   /** Only her child can press star to add a memory. */
   canRecord: boolean;
   history?: Turn[];
+  /** How long the caller waited, in ms: until their words arrived, and until her first sound. Never what was said. */
+  pace?(ms: { words: number; answer: number }): void;
 }
 
+/** The ear needs this long to be sure that a voice has stopped. */
+const EAR_LAG = 260;
 const BACKCHANNEL = /^(?:(?:mm+|mhm|m?hm+|uh[- ]?huh|yeah|yes|yep|ok|okay|right|i know|aw+|oh|wow|sure)[\s,.!?-]*){1,3}$/i;
 const UNFINISHED = /\b(?:and|but|so|because|cause|or|if|when|that|the|a|my|to|i|um+|uh+|like|just|with|you know)[,.…]*$/i;
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
@@ -105,6 +109,7 @@ export class MomCall {
   private wordsAt = 0;
   /** The caller's voice was heard since her last answer. */
   private voiced = false;
+  private pacing: { stoppedAt: number; words: number } | null = null;
   private quietSince = 0;
   private quietStep = 0;
   private suspectAt: number | null = null;
@@ -241,6 +246,7 @@ export class MomCall {
   /** The caller is talking: she stops, and only remembers the words that were really heard. */
   private interrupt(now: number) {
     this.suspectAt = null;
+    this.pacing = null;
     this.dropDraft();
     const cut = this.player.busy(now);
     const wasWriting = this.turn !== null;
@@ -305,6 +311,8 @@ export class MomCall {
   private answer() {
     const draft = this.prepare(this.said());
     this.draft = null;
+    const stoppedAt = this.heardAt - EAR_LAG;
+    this.pacing = this.voiced ? { stoppedAt, words: this.wordsAt - stoppedAt } : null;
     this.voiced = false;
     this.pending = [];
     this.partial = "";
@@ -370,6 +378,8 @@ export class MomCall {
           if (signal.aborted) return;
           slot.push(chunk);
           this.player.pump(this.now());
+          if (this.pacing) this.d.pace?.({ words: this.pacing.words, answer: this.now() - this.pacing.stoppedAt });
+          this.pacing = null;
         }
         slot.end();
       } catch (e) {

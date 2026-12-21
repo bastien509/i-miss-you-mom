@@ -140,6 +140,22 @@ describe("a call", () => {
     expect(s.call.history.slice(-2).map((t) => t.content)).toEqual(["I kept your radio.", "You kept it."]);
   });
 
+  it("measures how long the caller waited, and nothing about what was said", async () => {
+    const pace = vi.fn();
+    const s = setup(["Yes."], { pace });
+    s.call.start("MZ1");
+    await s.run(2000);
+    await s.run(1000, loud);
+    await s.run(700);
+    s.call.text("I kept your radio.", true);
+    await s.run(1500);
+    expect(pace).toHaveBeenCalledTimes(1);
+    const { words, answer } = pace.mock.calls[0][0];
+    expect(Math.abs(words - 700)).toBeLessThan(60);
+    expect(answer).toBeGreaterThan(900);
+    expect(answer).toBeLessThan(1150);
+  });
+
   it("throws the draft away, unheard and forgotten, when the caller goes on", async () => {
     const s = setup(["A draft nobody hears.", "I know, baby."]);
     s.call.start("MZ1");

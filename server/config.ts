@@ -17,6 +17,8 @@ export const config = {
   elevenKey: str("ELEVENLABS_API_KEY"),
   /** Starts speaking in about 150 ms, which is what makes a phone call feel alive. */
   voiceModel: str("VOICE_MODEL", "eleven_flash_v2_5"),
+  /** For test calls only: logs how many milliseconds each answer took. Never words, numbers or names. */
+  logPace: str("LOG_PACE") === "1",
   /** The memorial shown on the home page. */
   featured: str("FEATURED_MEMORIAL"),
   maxCallMinutes: num("MAX_CALL_MINUTES", 10),
