@@ -6,7 +6,7 @@ import { newId, type Vault } from "./crypto";
 export interface Memory {
   id: string;
   text: string;
-  /** Private memories are only used when her own child calls. */
+  /** Shown to everyone on the public page. */
   shared: boolean;
   /** Judges with the private link hear it unless the family switches it off. */
   judges?: boolean;
@@ -25,7 +25,7 @@ export interface TwilioLink {
   verifySid: string;
 }
 export interface Details {
-  /** Her own name, used when a guest calls. */
+  /** Her own name. */
   herName: string;
   /** What her child called her: Mom, Mama, Mommy. */
   calledHer: string;

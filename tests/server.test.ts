@@ -95,20 +95,22 @@ describe("the phone line", () => {
     const m = make();
     expect((await hook(`/voice/${m.id}/incoming`, { CallSid: "CA1", From: "+15551230000" }, "wrong")).status).toBe(403);
   });
-  it("tells a stranger once that it is an AI voice, and lets the family hear only her", async () => {
-    const m = make();
+  it("lets the family hear only her, and never opens for a stranger", async () => {
+    const m = make({ judgeKey: "k1" });
+    config.featured = m.id;
     const family = (await hook(`/voice/${m.id}/incoming`, { CallSid: "CA2", From: "+15551230000" })).text;
     expect(family).not.toContain("<Say");
     expect(family.indexOf("<Transcription")).toBeLessThan(family.indexOf("<Connect>"));
-    config.featured = m.id;
-    const guest = (await hook(`/voice/${m.id}/incoming`, { CallSid: "CA21", From: "+15559990000" })).text;
-    expect(guest.indexOf("ring.wav")).toBeLessThan(guest.indexOf("A.I. voice"));
-    // The site's own button types a key while it rings: straight to her, with nothing said first.
-    const site = (await hook(`/voice/${m.id}/key`, { CallSid: "CA21", Digits: "1" })).text;
-    expect(site).toContain("<Connect>");
-    expect(site).not.toContain("<Say");
-    expect((await hook(`/voice/${m.id}/incoming`, { CallSid: "CA22", From: "client:visitor" })).text).not.toContain("<Say");
-    expect(guest.indexOf("A.I. voice")).toBeLessThan(guest.indexOf("<Connect>"));
+    const stranger = (await hook(`/voice/${m.id}/incoming`, { CallSid: "CA21", From: "+15559990000" })).text;
+    expect(stranger).toContain("private family line");
+    expect(stranger.indexOf("ring.wav")).toBeLessThan(stranger.indexOf("<Say"));
+    const wrong = (await hook(`/voice/${m.id}/key`, { CallSid: "CA21", From: "+15559990000", Digits: "111111" })).text;
+    const browser = (await hook(`/voice/${m.id}/incoming`, { CallSid: "CA22", From: "client:visitor" })).text;
+    for (const x of [stranger, wrong, browser]) expect(x).not.toContain("<Connect>");
+    expect((await hook(`/voice/${m.id}/key`, { CallSid: "CA21", From: "+15559990000", Digits: "0" })).text).toContain("counselor");
+    // Without a judges' link there is no code, not even an empty one.
+    store.update(m.id, () => ({ judgeKey: "" }));
+    expect((await hook(`/voice/${m.id}/key`, { CallSid: "CA21", From: "+15559990000", Digits: "" })).text).not.toContain("<Connect>");
     config.featured = "";
   });
   it("makes her hello once and keeps it", async () => {
@@ -116,13 +118,6 @@ describe("the phone line", () => {
     await hook(`/voice/${m.id}/incoming`, { CallSid: "CA20", From: "+15551230000" });
     await vi.waitFor(() => expect(store.readFile(m.id, "hello.child.ulaw")).not.toBeNull());
     expect(spokenTexts).toContain("Hi, Early. It's Mom.");
-  });
-  it("answers only the family on a family's line, and guests on the public one", async () => {
-    const m = make();
-    expect((await hook(`/voice/${m.id}/incoming`, { CallSid: "CA3", From: "+15559990000" })).text).toContain("private family line");
-    config.featured = m.id;
-    expect((await hook(`/voice/${m.id}/incoming`, { CallSid: "CA4", From: "+15559990000" })).text).toContain("<Connect>");
-    config.featured = "";
   });
   it("never leaves her voice on an answering machine", async () => {
     const m = make();
@@ -188,18 +183,19 @@ describe("the family page", () => {
     const other = make();
     expect((await call(`/api/m/${m.id}`, { cookie: `mom_${m.id}=${other.key}` })).status).toBe(403);
   });
-  it("shows guests of the public memorial only what was shared, and lets them change nothing", async () => {
+  it("shows strangers only what the family made public, and gives them no way to call or change anything", async () => {
     const m = make({ photos: [{ id: "familypic", kind: "real", alt: "x" }] });
     store.writeFile(m.id, "familypic.webp", Buffer.from("x"));
     config.featured = m.id;
-    expect((await call(`/api/m/${m.id}/photos/familypic`)).status).toBe(404);
+    expect((await call(`/api/m/${m.id}/photos/familypic`)).status).toBe(403);
     expect((await call(`/api/m/${m.id}/photos/familypic`, { cookie: m.cookie })).status).toBe(200);
     const t = await (await call(`/api/m/${m.id}`)).text();
     expect(t).toContain("SHARED SONG");
     for (const secret of ["familypic", "SECRET SOUP", "Kiki", "+15551230000", TOKEN, "shh"]) expect(t).not.toContain(secret);
     expect((await call(`/api/m/${m.id}`, { method: "DELETE" })).status).toBe(403);
     expect((await call(`/api/m/${m.id}/memories`, { method: "PUT", body: { memories: [] } })).status).toBe(403);
-    expect(((await (await call(`/api/m/${m.id}/token`, { method: "POST" })).json()) as { pass: null }).pass).toBeNull();
+    expect(t).not.toContain(link.number);
+    for (const p of ["token", "phone/code", "phone/check", "ring"]) expect((await call(`/api/m/${m.id}/${p}`, { body: {} })).status).toBe(403);
     config.featured = "";
   });
   it("gives judges the memories the family allows, and nothing else", async () => {
@@ -226,21 +222,13 @@ describe("the family page", () => {
     // A judge's checked phone is known afterwards, as a judge and not as family.
     await call(`/api/m/${m.id}/phone/check?as=judge`, { cookie, body: { phone: "+14155550199", code: "123456" } });
     expect(store.get(m.id)).toMatchObject({ judgePhones: ["+14155550199"], phones: ["+15551230000"] });
-    // Any phone becomes a judge's with the code: in the opening message, or later in the call.
+    // Any phone becomes a judge's with the code, typed while it rings.
     const { code } = JSON.parse(seen) as { code: string };
     expect(code).toMatch(/^[1-9]{6}$/);
     const relation = (x: string) => store.vault.verify<{ relation: string }>("stream", x.match(/stream\/([^"]+)"/)![1])!.relation;
-    const start = await hook(`/voice/${m.id}/incoming`, { CallSid: "CA31", From: "+15558880000" });
-    expect(start.text).toContain("<Say");
-    expect(relation(start.text)).toBe("guest");
-    expect(relation((await hook(`/voice/${m.id}/key`, { CallSid: "CA31", Digits: code })).text)).toBe("judge");
-    await hook(`/voice/${m.id}/incoming`, { CallSid: "CA32", From: "+15558880001" });
-    expect(relation((await hook(`/voice/${m.id}/key`, { CallSid: "CA32", Digits: "111111" })).text)).toBe("guest");
-    const c = await connect("CA32", (await hook(`/voice/${m.id}/key`, { CallSid: "CA32", Digits: "2" })).text);
-    for (const digit of code) c.ws.send(JSON.stringify({ event: "dtmf", dtmf: { digit } }));
-    await c.closed;
-    expect(relation((await hook(`/voice/${m.id}/after`, { CallSid: "CA32" })).text)).toBe("judge");
-    expect((await hook(`/voice/${m.id}/key`, { CallSid: "CA32", Digits: "0" })).text).toContain("<Gather");
+    const known = (await hook(`/voice/${m.id}/key`, { CallSid: "CA31", From: "+15558880000", Digits: code })).text;
+    expect(known).not.toContain("<Say");
+    expect(relation(known)).toBe("judge");
     // Closing the link shuts everything at once.
     await call(`/api/m/${m.id}/judges`, { method: "DELETE", cookie: m.cookie });
     expect((await call(`/api/m/${m.id}?as=judge`, { cookie })).status).toBe(403);
@@ -321,18 +309,19 @@ describe("a family's own Twilio", () => {
 
 describe("Mom calls you", () => {
   it("rings only a phone whose owner typed the code", async () => {
-    const m = make();
+    const m = make({ judgeKey: "k2" });
     config.featured = m.id;
-    expect((await call(`/api/m/${m.id}/ring`, { body: { pass: "x.y" } })).status).toBe(403);
-    expect((await call(`/api/m/${m.id}/phone/code`, { body: { phone: "+442079460000" } })).status).toBe(422);
-    expect((await call(`/api/m/${m.id}/phone/code`, { body: { phone: "+18095550123" } })).status).toBe(422);
+    const cookie = `momj_${m.id}=k2`;
+    expect((await call(`/api/m/${m.id}/ring?as=judge`, { cookie, body: { pass: "x.y" } })).status).toBe(403);
+    expect((await call(`/api/m/${m.id}/phone/code?as=judge`, { cookie, body: { phone: "+442079460000" } })).status).toBe(422);
+    expect((await call(`/api/m/${m.id}/phone/code?as=judge`, { cookie, body: { phone: "+18095550123" } })).status).toBe(422);
     expect((await call(`/api/m/${m.id}/phone/code`, { cookie: m.cookie, body: { phone: "+18095550123" } })).status).toBe(200);
-    expect((await call(`/api/m/${m.id}/phone/code`, { body: { phone: "+1 (415) 555-0123" } })).status).toBe(200);
-    expect((await call(`/api/m/${m.id}/phone/check`, { body: { phone: "+14155550123", code: "000000" } })).status).toBe(422);
-    const { pass } = (await (await call(`/api/m/${m.id}/phone/check`, { body: { phone: "+14155550123", code: "123456" } })).json()) as { pass: string };
-    // A guest who checks a phone never becomes family.
+    expect((await call(`/api/m/${m.id}/phone/code?as=judge`, { cookie, body: { phone: "+1 (415) 555-0123" } })).status).toBe(200);
+    expect((await call(`/api/m/${m.id}/phone/check?as=judge`, { cookie, body: { phone: "+14155550123", code: "000000" } })).status).toBe(422);
+    const { pass } = (await (await call(`/api/m/${m.id}/phone/check?as=judge`, { cookie, body: { phone: "+14155550123", code: "123456" } })).json()) as { pass: string };
+    // A judge who checks a phone never becomes family.
     expect(store.get(m.id)!.phones).not.toContain("+14155550123");
-    expect((await call(`/api/m/${m.id}/ring`, { body: { pass } })).status).toBe(200);
+    expect((await call(`/api/m/${m.id}/ring?as=judge`, { cookie, body: { pass } })).status).toBe(200);
     const ring = outside.find((c) => c.url.endsWith("/Calls.json"))!;
     expect(ring.body).toContain("To=%2B14155550123");
     expect(ring.body).toContain("MachineDetection=Enable");

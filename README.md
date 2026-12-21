@@ -2,8 +2,7 @@
 
 **You never deleted her number. Now you can call it, and hear her voice again.**
 
-- **Call her:** [+1 (914) 537-5337](tel:+19145375337)
-- **Or talk in your browser:** [mom.amah.ai](https://mom.amah.ai)
+- **See it:** [mom.amah.ai](https://mom.amah.ai)
 - **Make it yours:** [mom.amah.ai/yours](https://mom.amah.ai/yours)
 
 Built for the Twilio Voice AI Hackathon, **Track 2: The Voice-First NPC**.
@@ -14,7 +13,7 @@ Many people keep an old voicemail from someone they lost, just to hear the voice
 
 I miss you Mom turns one of those recordings into a phone call. She answers a real number, in her own voice, and speaks from memories her family wrote down. You can tell her about your day, ask about that soup, or say the thing you didn't get to say.
 
-The mother on the public line is real. Her child built this for her, and the family agreed to share it.
+The mother on the site is real. Her child built this for her, and the family agreed to share it. Her line is private: judges get their own link in the testing instructions.
 
 ## What makes the call feel right
 
@@ -52,7 +51,7 @@ flowchart LR
 
 ## Built with care
 
-- **Honest.** The site says that this is an AI voice before you call, and a stranger who dials the number without seeing it hears so first. If anyone sincerely asks whether she is real, she tells the truth.
+- **Honest.** Every page says that this is an AI voice before anyone calls, and only the family and the people they invite can call. If anyone sincerely asks whether she is real, she tells the truth.
 - **Safe.** If a caller sounds in danger, her voice stops at once. A plain voice takes over and offers the 988 Suicide & Crisis Lifeline. This check runs before the AI sees a word, and it knows "I didn't want you to die" from "I want to die".
 - **Limited on purpose.** Ten minutes a call, twenty minutes a day.
 - **Private.** We keep no recording and no transcript of calls. Photos, memories, phone numbers and keys are encrypted on disk.

@@ -50,7 +50,7 @@ export function CallPanel({ m }: { m: Memorial | null | undefined }) {
             ) : m?.ready && m.number ? (
               <>
                 <div className="flex flex-wrap gap-3">
-                  <Button variant="call" size="big" nativeButton={false} render={<a href={`tel:${m.number}${m.code ? `,${m.code}` : ",1"}`} />}>
+                  <Button variant="call" size="big" nativeButton={false} render={<a href={`tel:${m.number}${m.code ? `,${m.code}` : ""}`} />}>
                     <Phone /> Call {pretty(m.number)}
                   </Button>
                   {m.browser && (

@@ -13,7 +13,7 @@ const text = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s
 const PHONE = /^\+\d{8,15}$/;
 /** Numbers that start with +1 but are not in the United States or Canada, and cost much more to call. */
 const FAR = /^\+1(?:242|246|264|268|284|345|441|473|649|658|664|721|758|767|784|809|829|849|868|869|876)/;
-/** The public memorial only calls guests in the United States and Canada, so nobody can run up a bill. Family may be anywhere. */
+/** The public memorial only calls judges in the United States and Canada, so nobody can run up a bill. Family may be anywhere. */
 const mayRing = (m: Memorial, phone: string, role: Relation) => m.id !== config.featured || role === "child" || (/^\+1[2-9]\d{9}$/.test(phone) && !FAR.test(phone));
 
 export class Api {
@@ -31,22 +31,26 @@ export class Api {
   private setCookie = (id: string, key: string) =>
     `mom_${id}=${key}; Path=/api/; HttpOnly; SameSite=Strict; Max-Age=31536000${config.publicUrl.startsWith("https") ? "; Secure" : ""}`;
 
-  /** What a guest may know: enough to call her, nothing the family kept private. */
+  /** What anyone may see: only the memories the family chose to show everyone. Not a way to call her. */
   private open(m: Memorial) {
-    const c = credsOf(m);
     return {
-      id: m.id, herName: m.herName, calledHer: m.calledHer, featured: m.id === config.featured, ready: maySpeak(m),
-      number: m.voiceId && c ? c.number : null, browser: Boolean(m.voiceId && c && m.twilio?.appSid),
+      id: m.id, herName: m.herName, calledHer: m.calledHer, featured: m.id === config.featured, ready: false,
+      number: null as string | null, browser: false,
       photos: [] as Memorial["photos"], memories: m.memories.filter((x) => x.shared).map((x) => ({ id: x.id, text: x.text })),
     };
   }
-  /** What a judge sees: the same page as a guest, with the memories the family chose for them. */
+  /** Ways to call her, for the family and the judges. */
+  private reach(m: Memorial) {
+    const c = credsOf(m);
+    return { ready: maySpeak(m), number: m.voiceId && c ? c.number : null, browser: Boolean(m.voiceId && c && m.twilio?.appSid) };
+  }
+  /** What a judge sees: the same page as everyone, a way to call her, and the memories the family chose for them. */
   private judge(m: Memorial) {
-    return { ...this.open(m), as: "judge", code: judgeCode(this.store.vault, m), memories: m.memories.filter((x) => x.judges !== false).map((x) => ({ id: x.id, text: x.text })) };
+    return { ...this.open(m), ...this.reach(m), as: "judge", code: judgeCode(this.store.vault, m), memories: m.memories.filter((x) => x.judges !== false).map((x) => ({ id: x.id, text: x.text })) };
   }
   private full(m: Memorial) {
     return {
-      ...this.open(m), owner: true, calledYou: m.calledYou, goodbye: m.goodbye, photos: m.photos, memories: m.memories, hasVoice: Boolean(m.voiceId),
+      ...this.open(m), ...this.reach(m), owner: true, calledYou: m.calledYou, goodbye: m.goodbye, photos: m.photos, memories: m.memories, hasVoice: Boolean(m.voiceId),
       phones: m.phones, judgeKey: m.judgeKey, twilio: credsOf(m) ? { sid: m.twilio?.sid ?? null, number: credsOf(m)!.number } : null,
     };
   }
@@ -107,12 +111,13 @@ export class Api {
     const asJudge = url.searchParams.get("as") === "judge";
     if (asJudge && !(m && this.judges(req, m))) throw new HttpError(403, "This link is closed or incomplete. Please check that you copied all of it.");
     const owner = Boolean(m && !asJudge && this.owns(req, id));
-    const role: Relation = asJudge ? "judge" : owner ? "child" : "guest";
+    const role: Relation | null = asJudge ? "judge" : owner ? "child" : null;
     // The same answer for a wrong link and a private one, so links can't be guessed.
-    if (!m || (role === "guest" && id !== config.featured)) throw new HttpError(403, "This page is private. Open it with the family's private link.");
+    if (!m || (!role && id !== config.featured)) throw new HttpError(403, "This page is private. Open it with the family's private link.");
     const done = (v: unknown = { ok: true }) => (json(res, 200, v), true);
 
     if (rest === "" && method === "GET") return done(owner ? this.full(m) : asJudge ? this.judge(m) : this.open(m));
+    if (!role) throw new HttpError(403, "Only the family and the people they invite can call her.");
     const photo = rest.match(/^photos\/(\w+)$/)?.[1];
     if (photo && method === "GET") {
       // Uploaded photos belong to the family, even on the public memorial.
@@ -124,7 +129,7 @@ export class Api {
     if (rest === "token" && method === "POST") {
       limit(req, "token", 20);
       if (!maySpeak(m) || !m.twilio?.appSid) throw new HttpError(503, "Browser calls aren't open yet. Please call the number instead.");
-      return done({ token: twilio.browserToken(m.twilio), pass: role === "guest" ? null : this.store.vault.sign("caller", { m: id, as: role }, 300_000) });
+      return done({ token: twilio.browserToken(m.twilio), pass: this.store.vault.sign("caller", { m: id, as: role }, 300_000) });
     }
     if (rest.startsWith("phone") || rest === "ring") return this.phone(req, m, role, rest, method, done);
 

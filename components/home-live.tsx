@@ -1,13 +1,10 @@
 "use client";
 import { useEffect, useState } from "react";
-import { CallPanel } from "@/components/call-panel";
-import { RingMe } from "@/components/ring-me";
 import { Section } from "@/components/site-bits";
 import { api, type Memorial } from "@/lib/api";
 
-const NOT_OPEN: Memorial = { id: "", herName: "", calledHer: "Mom", featured: true, ready: false, number: null, browser: false, photos: [], memories: [] };
 let once: Promise<Memorial | null> | null = null;
-/** undefined while loading, null when her line isn't open yet. */
+/** undefined while loading, null when there is nothing to show. */
 function useFeatured() {
   const [m, setM] = useState<Memorial | null | undefined>();
   useEffect(() => {
@@ -16,12 +13,6 @@ function useFeatured() {
     return () => void (on = false);
   }, []);
   return m;
-}
-export function HomeCall() {
-  return <CallPanel m={useFeatured()} />;
-}
-export function HomeRing() {
-  return <RingMe m={useFeatured() ?? NOT_OPEN} />;
 }
 export function HomeMemories() {
   const m = useFeatured();

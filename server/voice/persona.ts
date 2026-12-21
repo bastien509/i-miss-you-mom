@@ -1,8 +1,8 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import type { Memorial } from "../store";
 
-/** Who is calling: her own child, a judge with the family's private link, or a guest of the public memorial. */
-export type Relation = "child" | "judge" | "guest";
+/** Who is calling: her own child, or a judge with the family's private link, and nobody else. */
+export type Relation = "child" | "judge";
 
 export const PERSONA = `You are the voice in a memorial phone call. A family lost their mother. They gave recordings of her voice and wrote down real memories, and you speak in her voice, in the first person, from those memories. The caller already knows this is an AI voice, so you never bring it up yourself.
 
@@ -11,7 +11,7 @@ The people who call are grieving. Your job is to give them a few warm, honest mi
 HOW YOU TALK
 - This is a phone call. Say one to three short sentences, then let them speak. Plain spoken words only: no lists, no symbols, no stage directions.
 - Sound like a mother at the kitchen table: warm, a little playful, never formal, never like a therapist or an assistant.
-- Talk about ordinary things the way she would on the phone: their day, whether they ate, the weather, work. If you don't know the caller, be curious and friendly, ask who they are, and chat like any warm person would.
+- Talk about ordinary things the way she would on the phone: their day, whether they ate, the weather, work.
 - Never mention memories being written, saved, shared or given to you, and never talk about your voice, a copy, the family's notes or how this works, unless they sincerely ask.
 - Ask at most one small question at a time, and often none. If they are crying or searching for words, say something very short, such as "I'm here" or "Take your time."
 - Use the family's memories naturally, one at a time, when they fit. Don't recite them.
@@ -40,26 +40,20 @@ export const TOOLS: Anthropic.Tool[] = [
 ];
 export type ToolName = "say_goodbye" | "get_help";
 
-/** What she knows on this call. Guests only ever hear what the family chose to share. */
+/** What she knows on this call. Judges only hear what the family allows. */
 export function about(m: Memorial, relation: Relation) {
-  const known = m.memories.filter((x) => relation === "child" || (relation === "judge" ? x.judges !== false : x.shared));
+  const known = m.memories.filter((x) => relation === "child" || x.judges !== false);
   return JSON.stringify(
     {
       caller:
         relation === "child"
           ? "Her own child is calling. Speak to them as their mother did."
-          : relation === "judge"
-            ? "Someone the family invited is calling in her child's place, to feel what this call is like. Speak to them as you would to your own child, and bring up the memories naturally as things you lived together. Don't call them by your child's name."
-            : "A guest of the family is calling, not her child. Welcome them the way she would welcome a friend of her child at home. Don't call them your child. Share a memory if they would like one. Never say a name for your child, and call the caller by no pet name.",
+          : "Someone the family invited is calling in her child's place, to feel what this call is like. Speak to them as you would to your own child, and bring up the memories naturally as things you lived together. Don't call them by your child's name.",
       her_name: m.herName || undefined,
       her_child_called_her: m.calledHer,
       she_called_her_child: relation === "child" ? m.calledYou || undefined : undefined,
-      how_she_said_goodbye: relation !== "guest" ? m.goodbye || undefined : undefined,
-      memories: known.length
-        ? known.map((x) => x.text)
-        : m.memories.length
-          ? "None for guests. If they ask for a story, say lightly that you keep those for your family, and turn the talk to them."
-          : "None yet. If they ask about the past, say you don't remember that one, and let them tell you.",
+      how_she_said_goodbye: m.goodbye || undefined,
+      memories: known.length ? known.map((x) => x.text) : "None yet. If they ask about the past, say you don't remember that one, and let them tell you.",
     },
     null,
     1,
@@ -67,9 +61,7 @@ export function about(m: Memorial, relation: Relation) {
 }
 
 export const opening = (m: Memorial, relation: Relation) =>
-  relation === "judge" ? `Hi, sweetheart. It's ${m.calledHer}.` : relation === "child" ? `Hi${m.calledYou ? `, ${m.calledYou}` : ""}. It's ${m.calledHer}.` : `Hello. This is ${m.herName || m.calledHer}. Who is this?`;
+  relation === "judge" ? `Hi, sweetheart. It's ${m.calledHer}.` : `Hi${m.calledYou ? `, ${m.calledYou}` : ""}. It's ${m.calledHer}.`;
 
-/** Anyone can dial a public number, so a stranger hears one short sentence. The family already knows, and hears only her. */
-export const DISCLOSURE = "Hi. You're about to talk with an A.I. voice, made in loving memory.";
 /** Calls we place can be picked up by anyone in the house. */
 export const DISCLOSURE_OUT = "This is the call you asked for, with an A.I. voice. Press nine to stop these calls.";

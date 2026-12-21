@@ -14,7 +14,7 @@ export default function Privacy() {
           <ul>
             <Row title="Nothing is recorded">We keep no recording and no transcript. We keep when a call happened, how long it lasted and how it ended, under a code instead of your phone number.</Row>
             <Row title="Who handles it">Twilio carries the call and turns speech into words. Claude, by Anthropic, reads the words and the family&apos;s memories to answer. ElevenLabs speaks the answer. Each works under its own privacy terms.</Row>
-            <Row title="She is an AI, and we say so">This site says it before you call. Someone who dials the number without seeing the site hears one short sentence first. If you sincerely ask her, she tells the truth.</Row>
+            <Row title="She is an AI, and we say so">Every page says it before a call. If you sincerely ask her, she tells the truth. Only the family and the people they invite can call.</Row>
             <Row title="It has limits on purpose">Ten minutes for a call and twenty minutes for a day. She never asks you to stay or to call back.</Row>
             <Row title="If you are in danger">Press zero, or just say it. Her voice stops at once, and a plain voice offers to connect you to the 988 Suicide and Crisis Lifeline. This is not an emergency service. In an emergency, call 911 or your local number.</Row>
           </ul>

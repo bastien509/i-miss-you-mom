@@ -224,17 +224,15 @@ describe("safety", () => {
 
 describe("what she knows", () => {
   const m: Memorial = { ...emptyDetails(), id: "abc123", voiceId: "v", createdAt: 0, herName: "Rose", goodbye: "Sleep tight, Ti Chou", calledHer: "Mommy", calledYou: "Ti Chou", memories: [{ id: "1", text: "SHARED ONE", shared: true, from: "page" }, { id: "2", text: "PRIVATE ONE", shared: false, from: "page" }] };
-  it("never gives a guest a private memory or her child's pet name", () => {
-    const g = about(m, "guest");
-    expect(g).toContain("SHARED ONE");
-    expect(g).not.toContain("PRIVATE ONE");
-    expect(g).not.toContain("Ti Chou");
-    expect(opening(m, "guest")).not.toContain("Ti Chou");
-    expect(about(m, "child")).toContain("PRIVATE ONE");
-    expect(about(m, "child")).toContain("Sleep tight");
-    const allPrivate = about({ ...m, memories: [m.memories[1]] }, "guest");
-    expect(allPrivate).toContain("None for guests");
-    expect(allPrivate).not.toContain("PRIVATE ONE");
+  it("gives a judge what the family allows, and never her child's name", () => {
+    const hidden = { ...m, memories: [m.memories[0], { ...m.memories[1], judges: false }] };
+    const j = about(hidden, "judge");
+    expect(j).toContain("SHARED ONE");
+    expect(j).not.toContain("PRIVATE ONE");
+    expect(about({ ...m, goodbye: "" }, "judge")).not.toContain("Ti Chou");
+    expect(opening(m, "judge")).toBe("Hi, sweetheart. It's Mommy.");
+    expect(opening(m, "child")).toBe("Hi, Ti Chou. It's Mommy.");
+    expect(about(hidden, "child")).toContain("PRIVATE ONE");
   });
   it("keeps the promises in the rules", () => {
     for (const rule of ["Never invent", "You are an AI with her voice", "tell the truth", "heaven", "Never ask them to stay"]) expect(PERSONA).toContain(rule);

@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { HomeCall, HomeMemories, HomeRing } from "@/components/home-live";
+import { HomeMemories } from "@/components/home-live";
 import { Portrait } from "@/components/portrait";
 import { Footer, Row, Section } from "@/components/site-bits";
 import { Button } from "@/components/ui/button";
@@ -18,14 +18,14 @@ export default function Home() {
           <div className="relative flex flex-col justify-end px-5 pb-10 md:px-12 lg:pt-28 lg:pb-12">
             <h1 className="mt-12 ml-[-0.05em] text-[clamp(7rem,22vw,21rem)] leading-[0.78] font-bold tracking-[-0.065em] lg:mt-0">Mom</h1>
             <p className="mt-9 mb-8 max-w-[19em] text-2xl leading-tight font-medium lg:mt-12 lg:text-[1.75rem]">You never deleted her number. Now you can call it, and hear her voice again.</p>
-            <HomeCall />
-            <p className="mt-6 max-w-lg text-base text-muted-foreground">Her voice is an AI copy, made from her own recordings with her family&apos;s agreement. If you ask her, she will tell you so herself.</p>
+            <Button variant="call" size="big" className="self-start" nativeButton={false} render={<Link href="/yours" />}>Make yours</Button>
+            <p className="mt-6 max-w-lg text-base text-muted-foreground">The voice is an AI copy, made from a recording you have of her. Only the people you choose can call.</p>
           </div>
         </section>
 
         <Section title="What a call is like">
           <ol>
-            <Row title="You call a real phone number">From any phone. There is no app and no account.</Row>
+            <Row title="You call a real phone number">From your own phone. There is no app.</Row>
             <Row title="She answers in her own voice">She speaks only from memories her family wrote down. When she doesn&apos;t remember something, she asks you to tell her.</Row>
             <Row title="You talk over her, and she listens">She stops the moment you speak. If you go quiet, she waits.</Row>
             <Row title="You say a real goodbye">She never asks you to stay, and a call lasts ten minutes at most. If you are in danger, a plain voice takes over and offers a trained counselor.</Row>
@@ -33,10 +33,6 @@ export default function Home() {
         </Section>
 
         <HomeMemories />
-
-        <Section title="Let her call you" intro="Some days it is easier to pick up than to dial. We check your phone with a code first, so nobody else can send you this call.">
-          <HomeRing />
-        </Section>
 
         <Section title="Her pictures" intro="We say which picture is real and which one was made with AI. That matters when the person is someone you love.">
           <div className="grid items-end gap-6 sm:grid-cols-[1fr_1.4fr]">
@@ -56,7 +52,7 @@ export default function Home() {
             <Row title="Programmable Voice">Answers her number, and places the calls you ask for.</Row>
             <Row title="Media Streams">Carries the sound both ways, live. We send her voice a fifth of a second at a time, so she can stop in the middle of a word.</Row>
             <Row title="Real-Time Transcription">Turns what you say into words while you are still saying it.</Row>
-            <Row title="Voice SDK">Lets you talk with her from this page.</Row>
+            <Row title="Voice SDK">Lets you talk with her from your private page.</Row>
             <Row title="Verify">Checks that a phone is really yours before she ever calls it.</Row>
             <Row title="Answering machine detection">Hangs up if nobody is there. Her voice is never left on a voicemail.</Row>
           </ol>

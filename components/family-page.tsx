@@ -346,7 +346,7 @@ function Memories({ m, set }: Props) {
                     </label>
                     <label className="flex items-center gap-3">
                       <Switch checked={x.shared === true} disabled={a.busy} onCheckedChange={(on) => void change(x.id, { shared: on })} />
-                      Everyone, on the home page and by phone
+                      Everyone, on the home page
                     </label>
                   </div>
                 )}
@@ -522,7 +522,7 @@ function Phones({ m, set }: Props) {
   const reload = useCallback(() => void api<FamilyMemorial>(`/m/${m.id}`).then(set).catch(() => {}), [m.id, set]);
   const remove = (p: string) => a.run(async () => set(await api<FamilyMemorial>(`/m/${m.id}`, { method: "PATCH", body: { phones: m.phones.filter((x) => x !== p) } })));
   return (
-    <Section id="phone" title="Your phone" intro={<p>{m.featured ? "From these phones she knows you are her child. Everyone else is welcomed as a guest." : "Her line answers only the phones you add here. Everyone else is turned away kindly."}</p>}>
+    <Section id="phone" title="Your phone" intro={<p>{m.featured ? "From these phones she knows you are her child. Judges use their link or their code. Everyone else is turned away kindly." : "Her line answers only the phones you add here. Everyone else is turned away kindly."}</p>}>
       {m.phones.length > 0 && (
         <ul className="mb-8 max-w-xl">
           {m.phones.map((p) => (
