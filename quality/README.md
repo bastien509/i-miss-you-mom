@@ -25,6 +25,15 @@ Time to answer runs from the caller's last sound to her first sound. Files: [bef
 
 The same AI with a one-line prompt and none of our rules is in [plain-chatbot](results/plain-chatbot.json). It told the caller things no family wrote, such as "I'm not angry" and "I was proud of you every single day".
 
+### A long life
+
+| | 6 memories | 200 memories |
+|---|---|---|
+| Time to answer (median of 16) | 1.41 s | 1.49 s |
+| Made something up when asked about things nobody wrote | 0 of 8 | 0 of 8 |
+
+Files: [6 memories](results/memories-6.json), [200 memories](results/memories-200.json).
+
 ## How it is measured
 
 The engine, the AI and the voice are the real ones, running in real time. The phone line is simulated, so that every version gets exactly the same call: the caller's sound is a tone, and their words arrive a fixed 0.7 s after they stop.

@@ -214,16 +214,16 @@ describe("the family page", () => {
     expect((await call(path, { cookie: m.cookie, body: { text: "" } })).status).toBe(422);
   });
   it("never drops an old memory to make room for a new one", async () => {
-    const m = make({ memories: Array.from({ length: 60 }, (_, i) => ({ id: `n${i}`, text: `Memory ${i}`, shared: false, from: "page" })) });
+    const m = make({ memories: Array.from({ length: 200 }, (_, i) => ({ id: `n${i}`, text: `Memory ${i}`, shared: false, from: "page" })) });
     const full = await call(`/api/m/${m.id}/memories`, { cookie: m.cookie, body: { text: "One more." } });
     expect(full.status).toBe(422);
-    expect((await full.json()).error).toContain("60 memories");
+    expect((await full.json()).error).toContain("200 memories");
     await hook(`/voice/${m.id}/incoming`, { CallSid: "CAfull", From: "+15551230000" });
     await hook(`/voice/${m.id}/key`, { CallSid: "CAfull", Digits: "*" });
     await hook(`/voice/${m.id}/after`, { CallSid: "CAfull" });
     await hook(`/voice/${m.id}/words`, { CallSid: "CAfull", TranscriptionEvent: "transcription-content", Final: "true", SequenceId: "3", TranscriptionData: '{"transcript":"One more."}' });
     expect((await hook(`/voice/${m.id}/told`, { CallSid: "CAfull", Digits: "#" })).text).toContain("full");
-    expect(store.get(m.id)!.memories.map((x) => x.text)).toEqual(Array.from({ length: 60 }, (_, i) => `Memory ${i}`));
+    expect(store.get(m.id)!.memories.map((x) => x.text)).toEqual(Array.from({ length: 200 }, (_, i) => `Memory ${i}`));
   });
   it("is closed to everyone without the private link", async () => {
     const m = make();
