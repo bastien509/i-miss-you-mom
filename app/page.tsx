@@ -4,13 +4,14 @@ import { HomeMemories } from "@/components/home-live";
 import { Portrait } from "@/components/portrait";
 import { Footer, Row, Section } from "@/components/site-bits";
 import { Button } from "@/components/ui/button";
+import { YoursButton, YoursLink } from "@/components/yours-link";
 
 export default function Home() {
   return (
     <>
       <header className="absolute inset-x-0 top-0 z-10 flex justify-between px-5 py-5 font-semibold text-white md:px-12 md:py-7 lg:text-foreground">
         <span>I miss you Mom</span>
-        <Link href="/yours" className="text-white underline-offset-4 hover:underline">Make it yours</Link>
+        <YoursLink className="text-white underline-offset-4 hover:underline" />
       </header>
       <main id="main">
         <section className="grid min-h-svh grid-rows-[52svh_auto] lg:grid-cols-[minmax(0,1fr)_46vw] lg:grid-rows-1">
@@ -18,7 +19,7 @@ export default function Home() {
           <div className="relative flex flex-col justify-end px-5 pb-10 md:px-12 lg:pt-28 lg:pb-12">
             <h1 className="mt-12 ml-[-0.05em] text-[clamp(7rem,22vw,21rem)] leading-[0.78] font-bold tracking-[-0.065em] lg:mt-0">Mom</h1>
             <p className="mt-9 mb-8 max-w-[19em] text-2xl leading-tight font-medium lg:mt-12 lg:text-[1.75rem]">You never deleted her number. Now you can call it, and hear her voice again.</p>
-            <Button variant="call" size="big" className="self-start" nativeButton={false} render={<Link href="/yours" />}>Make yours</Button>
+            <YoursButton />
             <p className="mt-6 max-w-lg text-base text-muted-foreground">The voice is an AI copy, made from a recording you have of her. Only the people you choose can call.</p>
           </div>
         </section>
@@ -62,7 +63,7 @@ export default function Home() {
           <ol>
             <Row title="Her photos">Up to ten pictures you love.</Row>
             <Row title="Her voice">An old voicemail or a family video. One clear minute is enough.</Row>
-            <Row title="Your memories of her">What she called you, what she cooked, how she said goodbye.</Row>
+            <Row title="Your memories of her">What she called you, what she cooked, how she said goodbye. Add or change them at any time.</Row>
             <Row title="Her number">Your own Twilio account keeps the line yours.</Row>
           </ol>
           <Button size="big" className="mt-8" nativeButton={false} render={<Link href="/yours" />}>Start her page</Button>

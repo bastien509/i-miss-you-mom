@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api, pretty, say, type FamilyMemorial, type Memorial, type Memory } from "@/lib/api";
+import { keepLastPage } from "@/lib/last-page";
 import { cn } from "@/lib/utils";
 
 type Props = { m: FamilyMemorial; set: (m: FamilyMemorial) => void };
@@ -57,7 +58,8 @@ export function FamilyPage({ id }: { id: string }) {
     (async () => {
       try {
         const key = location.hash.slice(1);
-        if (key) {
+        // "#memories" and the like lead to a part of the page. A key is much longer.
+        if (key.length > 20) {
           await api(`/m/${id}/open`, { body: { key } });
           setLink(location.href);
           // The key leaves the address bar, so it isn't shown to someone looking over your shoulder.
@@ -66,6 +68,8 @@ export function FamilyPage({ id }: { id: string }) {
         const v = await api<Memorial | FamilyMemorial>(`/m/${id}`);
         if (!("owner" in v)) throw new Error("This page is private. Open it with the family's private link.");
         setM(v);
+        keepLastPage(id);
+        if (key && key.length <= 20) requestAnimationFrame(() => document.getElementById(key)?.scrollIntoView());
       } catch (e) {
         setError(say(e));
       }
@@ -147,7 +151,7 @@ export function FamilyPage({ id }: { id: string }) {
         <Names m={m} set={setM} />
         <HerNumber m={m} set={setM} />
         <Phones m={m} set={setM} />
-        <Remove m={m} onGone={() => setGone(true)} />
+        <Remove m={m} onGone={() => (keepLastPage(null), setGone(true))} />
       </main>
       <Footer />
     </>
