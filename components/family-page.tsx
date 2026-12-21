@@ -45,9 +45,7 @@ export function FamilyPage({ id }: { id: string }) {
   const call = useCall(id);
 
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    (async () => {
+    const load = async () => {
       try {
         const key = location.hash.slice(1);
         // "#memories" and the like lead to a screen. A key is much longer.
@@ -59,12 +57,21 @@ export function FamilyPage({ id }: { id: string }) {
         }
         const v = await api<Memorial | FamilyMemorial>(`/m/${id}`);
         if (!("owner" in v)) throw new Error("This page is private. Open it with the family's private link.");
+        setError("");
         setM(v);
         keepLastPage(id);
       } catch (e) {
         setError(say(e));
       }
-    })();
+    };
+    if (!started.current) {
+      started.current = true;
+      void load();
+    }
+    // The private link pasted into a tab that already shows this page changes only what follows the #, so nothing reloads.
+    const pasted = () => location.hash.length > 21 && void load();
+    addEventListener("hashchange", pasted);
+    return () => removeEventListener("hashchange", pasted);
   }, [id]);
 
   const open = m !== null && !gone;

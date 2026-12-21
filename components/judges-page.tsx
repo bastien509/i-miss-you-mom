@@ -17,9 +17,7 @@ export function JudgesPage({ id }: { id: string }) {
   const call = useCall(id, "judge");
 
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    (async () => {
+    const load = async () => {
       try {
         const key = location.hash.slice(1);
         if (key) {
@@ -27,10 +25,19 @@ export function JudgesPage({ id }: { id: string }) {
           history.replaceState(null, "", `/judges/${id}`);
         }
         setM(await api<Memorial>(`/m/${id}?as=judge`));
+        setError("");
       } catch (e) {
         setError(say(e));
       }
-    })();
+    };
+    if (!started.current) {
+      started.current = true;
+      void load();
+    }
+    // A link pasted into a tab that already shows this page changes only what follows the #, so nothing reloads.
+    const pasted = () => location.hash.length > 21 && void load();
+    addEventListener("hashchange", pasted);
+    return () => removeEventListener("hashchange", pasted);
   }, [id]);
 
   if (error)
