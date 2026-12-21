@@ -23,7 +23,7 @@ export default function Privacy() {
           <ul>
             <Row title="Private from the start">Only someone with the private link can open it, and her line answers only the phones you add.</Row>
             <Row title="Encrypted">Photos, memories, phone numbers and Twilio keys are encrypted on our server. We don&apos;t keep the recording you upload. ElevenLabs keeps it with the voice until you delete the page.</Row>
-            <Row title="Yours to delete">One button deletes the voice copy, the photos and the memories, and gives your Twilio number back.</Row>
+            <Row title="Yours to delete">One button deletes every copy of her voice, the photos and the memories, and gives your Twilio number back.</Row>
             <Row title="Your promise">Only use the voice and photos of your own mother or a family member who has passed away, with the family&apos;s agreement. Never use this to copy a living person, or to deceive anyone.</Row>
           </ul>
         </Section>

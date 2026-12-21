@@ -44,6 +44,8 @@ export interface Details {
   /** Opens the judges' page. Empty when the family has closed it. */
   judgeKey: string;
   judgePhones: string[];
+  /** A second copy of her voice: a new one waiting to be heard, or the one used before. She never speaks with it on a call. */
+  spare: { voiceId: string; is: "new" | "before" } | null;
 }
 export interface Memorial extends Details {
   id: string;
@@ -62,7 +64,7 @@ export interface PlannedCall {
 export const emptyDetails = (): Details => ({
   herName: "", calledHer: "Mom", calledYou: "", goodbye: "",
   consent: { adult: false, rights: false, at: 0, version: 1 },
-  photos: [], memories: [], twilio: null, phones: [], judgeKey: "", judgePhones: [],
+  photos: [], memories: [], twilio: null, phones: [], judgeKey: "", judgePhones: [], spare: null,
 });
 
 export class Store {

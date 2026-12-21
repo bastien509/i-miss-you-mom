@@ -34,6 +34,7 @@ let base = "";
 /** Everything our server asks the outside world. Nothing in these tests leaves the computer. */
 let outside: { method: string; url: string; body: string }[] = [];
 let twilioRefuses = "";
+let copies = 0;
 const realFetch = globalThis.fetch;
 
 beforeAll(async () => {
@@ -53,7 +54,8 @@ beforeAll(async () => {
       return Response.json({ incoming_phone_numbers: [{ sid: "PN1", phone_number: "+15550001111", friendly_name: "Home", voice_url: "https://old.example/voice", voice_method: "GET", voice_application_sid: "", capabilities: { voice: true } }] });
     if (call.url.includes("VerificationCheck")) return Response.json({ status: call.body.includes("Code=123456") ? "approved" : "pending" });
     if (call.url.includes("/Keys")) return Response.json({ sid: "SK1", secret: "shh" });
-    return Response.json({ sid: "XX1", voice_id: "voice" });
+    if (call.url.endsWith("/voices/add")) return Response.json({ voice_id: `copy${++copies}` });
+    return Response.json({ sid: "XX1" });
   });
 });
 afterAll(() => {
@@ -307,6 +309,50 @@ describe("the family page", () => {
     expect(saved.subarray(0, 4).toString("latin1")).not.toBe("RIFF");
     expect(saved.includes(file.subarray(0, 64))).toBe(false);
   });
+  it("never loses the voice she has while a new one is tried", async () => {
+    const m = make({ goodbye: "Sleep well." });
+    // Twenty-two seconds of a humming sound, as a plain WAV file.
+    const sound = Buffer.alloc(44 + 8000 * 2 * 22);
+    sound.write("RIFF", 0); sound.writeUInt32LE(sound.length - 8, 4); sound.write("WAVEfmt ", 8); sound.writeUInt32LE(16, 16); sound.writeUInt16LE(1, 20); sound.writeUInt16LE(1, 22);
+    sound.writeUInt32LE(8000, 24); sound.writeUInt32LE(16000, 28); sound.writeUInt16LE(2, 32); sound.writeUInt16LE(16, 34); sound.write("data", 36); sound.writeUInt32LE(sound.length - 44, 40);
+    for (let i = 0; i < 8000 * 22; i++) sound.writeInt16LE(Math.round(Math.sin(i / 6) * 8000), 44 + i * 2);
+    const upload = async () => (await realFetch(`${base}/api/m/${m.id}/voice`, { method: "POST", headers: { cookie: m.cookie, "x-real-ip": "7" }, body: sound })).json();
+    const deleted = () => outside.filter((c) => c.method === "DELETE").map((c) => c.url.split("/").at(-1));
+
+    expect(await upload()).toMatchObject({ hasVoice: true, spareVoice: "new" });
+    const first = store.get(m.id)!.spare!.voiceId;
+    expect(store.get(m.id)!.voiceId).toBe("voice-1");
+    expect(deleted()).toEqual([]);
+    // The family hears both, each with its own voice and her own goodbye.
+    expect((await call(`/api/m/${m.id}/voice/hello?copy=spare`, { cookie: m.cookie })).status).toBe(200);
+    expect(outside.at(-1)!.url).toContain(first);
+    expect((await call(`/api/m/${m.id}/voice/hello`, { cookie: m.cookie })).status).toBe(200);
+    expect(outside.at(-1)!.url).toContain("voice-1");
+
+    // A better try replaces only the copy that is waiting.
+    await upload();
+    const second = store.get(m.id)!.spare!.voiceId;
+    expect(deleted()).toEqual([first]);
+    expect(store.get(m.id)!.voiceId).toBe("voice-1");
+
+    // Using it keeps the voice from before, so the choice can be undone.
+    expect(await (await call(`/api/m/${m.id}/voice/swap`, { method: "POST", cookie: m.cookie })).json()).toMatchObject({ spareVoice: "before" });
+    expect(store.get(m.id)).toMatchObject({ voiceId: second, spare: { voiceId: "voice-1", is: "before" } });
+    await call(`/api/m/${m.id}/voice/swap`, { method: "POST", cookie: m.cookie });
+    expect(store.get(m.id)).toMatchObject({ voiceId: "voice-1", spare: { voiceId: second } });
+    expect(deleted()).toEqual([first]);
+
+    twilioRefuses = "/voices/";
+    expect((await call(`/api/m/${m.id}/voice/spare`, { method: "DELETE", cookie: m.cookie })).status).toBe(502);
+    expect(store.get(m.id)!.spare).not.toBeNull();
+    twilioRefuses = "";
+    expect(await (await call(`/api/m/${m.id}/voice/spare`, { method: "DELETE", cookie: m.cookie })).json()).toMatchObject({ hasVoice: true, spareVoice: null });
+    expect(store.get(m.id)!.voiceId).toBe("voice-1");
+    for (const [path, method] of [["swap", "POST"], ["spare", "DELETE"]]) {
+      expect((await call(`/api/m/${m.id}/voice/${path}`, { method, cookie: m.cookie })).status).toBe(404);
+      expect((await call(`/api/m/${m.id}/voice/${path}`, { method })).status).toBe(403);
+    }
+  });
   it("refuses files that aren't photos or sound", async () => {
     const m = make();
     const send = (p: string) => realFetch(`${base}/api/m/${m.id}/${p}`, { method: "POST", headers: { cookie: m.cookie, "x-real-ip": "8" }, body: "#EXTM3U\nhttp://169.254.169.254/" });
@@ -341,9 +387,10 @@ describe("a family's own Twilio", () => {
     a2.close();
   });
   it("deletes the voice, the photos and the setup together", async () => {
-    const m = make();
+    const m = make({ spare: { voiceId: "voice-0", is: "before" } });
     store.writeFile(m.id, "x.webp", Buffer.from("x"));
     expect((await call(`/api/m/${m.id}`, { method: "DELETE", cookie: m.cookie })).status).toBe(200);
+    expect(outside.some((c) => c.method === "DELETE" && c.url.endsWith("/voices/voice-0"))).toBe(true);
     expect(outside.some((c) => c.method === "DELETE" && c.url.endsWith("/voices/voice-1"))).toBe(true);
     expect(outside.find((c) => c.url.includes("PN1"))!.body).toContain("old.example");
     expect(store.get(m.id)).toBeNull();

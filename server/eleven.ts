@@ -1,6 +1,7 @@
 import { config } from "./config";
 
 const BASE = "https://api.elevenlabs.io/v1";
+const SETTINGS = { stability: 0.5, similarity_boost: 0.9, speed: 0.95 };
 const auth = () => ({ "xi-api-key": config.elevenKey });
 
 async function ok(res: Response) {
@@ -17,7 +18,7 @@ export async function* speak(voiceId: string, text: string, signal: AbortSignal,
       headers: { ...auth(), "content-type": "application/json" },
       body: JSON.stringify({
         text, model_id: config.voiceModel, ...(before ? { previous_text: before.slice(-300) } : {}),
-        voice_settings: { stability: 0.5, similarity_boost: 0.9, speed: 0.95 },
+        voice_settings: SETTINGS,
       }),
       signal,
     }),
@@ -31,7 +32,8 @@ export async function sample(voiceId: string, text: string) {
     await fetch(`${BASE}/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
       method: "POST",
       headers: { ...auth(), "content-type": "application/json" },
-      body: JSON.stringify({ text, model_id: "eleven_multilingual_v2", voice_settings: { stability: 0.5, similarity_boost: 0.9 } }),
+      // The same model and settings as on the phone, so the family hears what a call will sound like.
+      body: JSON.stringify({ text, model_id: config.voiceModel, voice_settings: SETTINGS }),
       signal: AbortSignal.timeout(30_000),
     }),
   );

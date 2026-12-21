@@ -50,7 +50,7 @@ export class Api {
   }
   private full(m: Memorial) {
     return {
-      ...this.open(m), ...this.reach(m), owner: true, calledYou: m.calledYou, goodbye: m.goodbye, photos: m.photos, memories: m.memories, hasVoice: Boolean(m.voiceId),
+      ...this.open(m), ...this.reach(m), owner: true, calledYou: m.calledYou, goodbye: m.goodbye, photos: m.photos, memories: m.memories, hasVoice: Boolean(m.voiceId), spareVoice: m.spare?.is ?? null, mostMemories: MOST_MEMORIES,
       phones: m.phones, judgeKey: m.judgeKey, twilio: credsOf(m) ? { sid: m.twilio?.sid ?? null, number: credsOf(m)!.number } : null,
     };
   }
@@ -186,6 +186,11 @@ export class Api {
     throw new HttpError(404, "Not found.");
   }
 
+  /** What the family listens to on the page. Made again when her voice or her words change. */
+  private forgetHello(id: string) {
+    for (const name of ["hello.mp3", "spare.mp3"]) this.store.deleteFile(id, name);
+  }
+
   private async manage(req: Req, res: Res, m: Memorial, rest: string, method: string, url: URL, done: (v?: unknown) => boolean) {
     const fresh = () => done(this.full(this.store.get(m.id)!));
     if (rest === "" && method === "PATCH") {
@@ -197,11 +202,12 @@ export class Api {
         goodbye: "goodbye" in b ? text(b.goodbye, 160) : d.goodbye,
         phones: Array.isArray(b.phones) ? d.phones.filter((p) => (b.phones as unknown[]).includes(p)) : d.phones,
       }));
+      this.forgetHello(m.id);
       return fresh();
     }
     if (rest === "" && method === "DELETE") {
       // The voice goes first. If that fails we say so, rather than claim it is gone.
-      if (m.voiceId) await deleteVoice(m.voiceId).catch(() => Promise.reject(new HttpError(502, "We couldn't delete her voice copy just now, so nothing was removed. Please try again in a minute.")));
+      for (const voice of [m.spare?.voiceId, m.voiceId]) if (voice) await deleteVoice(voice).catch(() => Promise.reject(new HttpError(502, "We couldn't delete her voice copy just now, so nothing was removed. Please try again in a minute.")));
       const left = await this.disconnect(m);
       this.store.delete(m.id);
       return done({ ok: true, twilioLeft: left });
@@ -270,18 +276,45 @@ export class Api {
         console.error("[voice]", e instanceof Error ? e.message.slice(0, 200) : "failed");
         throw new HttpError(502, "The voice copy didn't work this time. Please try again, or try a clearer part of the recording.");
       }
+      const now = this.store.get(m.id);
+      if (!now) {
+        await deleteVoice(voiceId).catch(() => console.error("[voice] copy for a deleted page not deleted"));
+        throw new HttpError(404, "This page was deleted.");
+      }
+      if (!now.voiceId) this.store.setVoice(m.id, voiceId);
+      else {
+        // She keeps the voice she has. The family hears the new one first, and decides.
+        this.store.update(m.id, () => ({ spare: { voiceId, is: "new" as const } }));
+        if (now.spare) await deleteVoice(now.spare.voiceId).catch(() => console.error("[voice] unused copy not deleted"));
+      }
+      this.forgetHello(m.id);
+      return fresh();
+    }
+    if (rest === "voice/swap" && method === "POST") {
+      if (!m.voiceId || !m.spare) throw new HttpError(404, "There is no second copy to use.");
+      const { voiceId } = m.spare;
       this.store.setVoice(m.id, voiceId);
-      if (m.voiceId) await deleteVoice(m.voiceId).catch(() => console.error("[voice] old voice not deleted"));
-      this.store.deleteFile(m.id, "hello.mp3");
+      this.store.update(m.id, () => ({ spare: { voiceId: m.voiceId!, is: "before" as const } }));
+      this.forgetHello(m.id);
+      return fresh();
+    }
+    if (rest === "voice/spare" && method === "DELETE") {
+      if (!m.spare) throw new HttpError(404, "This copy was already deleted.");
+      await deleteVoice(m.spare.voiceId).catch(() => Promise.reject(new HttpError(502, "We couldn't delete this copy just now. Please try again in a minute.")));
+      this.store.update(m.id, () => ({ spare: null }));
+      this.forgetHello(m.id);
       return fresh();
     }
     if (rest === "voice/hello" && method === "GET") {
-      if (!m.voiceId) throw new HttpError(404, "Not found.");
-      let file = this.store.readFile(m.id, "hello.mp3");
+      const spare = url.searchParams.get("copy") === "spare";
+      const voice = spare ? m.spare?.voiceId : m.voiceId;
+      if (!voice) throw new HttpError(404, "Not found.");
+      const name = spare ? "spare.mp3" : "hello.mp3";
+      let file = this.store.readFile(m.id, name);
       if (!file) {
-        limit(req, "hello", 10);
-        file = await sample(m.voiceId, `Hi${m.calledYou ? `, ${m.calledYou}` : ""}. It's ${m.calledHer}.`);
-        this.store.writeFile(m.id, "hello.mp3", file);
+        limit(req, "hello", 20);
+        file = await sample(voice, `Hi${m.calledYou ? `, ${m.calledYou}` : ""}. It's ${m.calledHer}. ${m.goodbye}`.trim());
+        this.store.writeFile(m.id, name, file);
       }
       res.writeHead(200, { "content-type": "audio/mpeg", "cache-control": "no-store" }).end(file);
       return true;
