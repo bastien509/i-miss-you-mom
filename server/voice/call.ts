@@ -1,7 +1,7 @@
 import type { LiveState } from "../live";
 import type { Outcome } from "../store";
 import { Player, Sentences, VoiceDetector } from "./audio";
-import type { Brain, Turn } from "./brain";
+import type { Brain, Reply, Turn } from "./brain";
 import { needsHelp, saysTheyAreAChild } from "./safety";
 
 export interface CallDeps {
@@ -25,12 +25,58 @@ const BACKCHANNEL = /^(?:(?:mm+|mhm|m?hm+|uh[- ]?huh|yeah|yes|yep|ok|okay|right|
 const UNFINISHED = /\b(?:and|but|so|because|cause|or|if|when|that|the|a|my|to|i|um+|uh+|like|just|with|you know)[,.…]*$/i;
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
 
+const add = (to: Turn[], role: Turn["role"], content: string) => {
+  const last = to.at(-1);
+  if (last?.role === role) last.content += ` ${content}`;
+  else to.push({ role, content });
+};
+
 /** The phone may hand her own voice back to us. Those words are not an interruption. */
 export function isEcho(heard: string, saying: string) {
   const h = words(heard);
   if (h.length < 2) return false;
   const s = new Set(words(saying));
   return h.filter((w) => s.has(w)).length / h.length >= 0.8;
+}
+
+/** An answer she is preparing while she is still politely waiting. Nobody has heard any of it. */
+interface Draft {
+  said: string;
+  note: string;
+  stop: AbortController;
+  sound: AbortController;
+  sentences: string[];
+  first: AsyncIterable<Buffer> | null;
+  onSentence: ((s: string) => void) | null;
+  done: Promise<Reply>;
+}
+
+/** Starts making a sound now and keeps it until someone listens. */
+export function ahead(source: AsyncIterable<Buffer>): AsyncIterable<Buffer> {
+  const ready: Buffer[] = [];
+  let over = false;
+  const failed: { error: unknown }[] = [];
+  let wake = () => {};
+  void (async () => {
+    try {
+      for await (const b of source) {
+        ready.push(b);
+        wake();
+      }
+    } catch (error) {
+      failed.push({ error });
+    }
+    over = true;
+    wake();
+  })();
+  return (async function* () {
+    for (;;) {
+      while (ready.length) yield ready.shift()!;
+      if (failed.length) throw failed[0].error;
+      if (over) return;
+      await new Promise<void>((next) => (wake = next));
+    }
+  })();
 }
 
 /** How long to wait before answering. People who are grieving stop in the middle of a thought. */
@@ -49,6 +95,7 @@ export class MomCall {
   private player: Player;
   private ear = new VoiceDetector();
   private turn: AbortController | null = null;
+  private draft: Draft | null = null;
   private speech: Promise<void> = Promise.resolve();
   private speechStop = new AbortController();
   private pending: string[] = [];
@@ -159,8 +206,11 @@ export class MomCall {
     }
     if (busy) return;
     if (!this.ear.speaking && (this.pending.length || this.partial)) {
-      const wait = this.partial ? 1900 : patience(this.pending.join(" "));
+      const said = this.said();
+      const wait = this.partial ? 1900 : patience(said);
       if (now - this.heardAt >= wait && now - this.wordsAt >= (this.partial ? 1200 : 200)) this.answer();
+      // She thinks while she waits. If the caller goes on, the draft is thrown away unheard.
+      else if (!this.partial && !UNFINISHED.test(said)) this.prepare(said);
       return;
     }
     if (this.ear.speaking) this.quietSince = now;
@@ -191,6 +241,7 @@ export class MomCall {
   /** The caller is talking: she stops, and only remembers the words that were really heard. */
   private interrupt(now: number) {
     this.suspectAt = null;
+    this.dropDraft();
     const cut = this.player.busy(now);
     const wasWriting = this.turn !== null;
     this.turn?.abort();
@@ -211,39 +262,73 @@ export class MomCall {
   }
 
   private remember(role: Turn["role"], content: string) {
-    const last = this.history.at(-1);
-    if (last?.role === role) last.content += ` ${content}`;
-    else this.history.push({ role, content });
+    add(this.history, role, content);
+  }
+
+  private said() {
+    return [...this.pending, this.partial].filter(Boolean).join(" ");
+  }
+
+  private dropDraft() {
+    this.draft?.stop.abort();
+    this.draft?.sound.abort();
+    this.draft = null;
+  }
+
+  /** Writes the answer and makes the sound of its first sentence, without saying or remembering anything. */
+  private prepare(said: string): Draft {
+    if (this.draft?.said === said) return this.draft;
+    this.dropDraft();
+    const late = !this.lateNote && this.now() - this.startedAt > this.d.maxMs - 75_000;
+    const draft: Draft = {
+      said, note: late ? "(Note from the phone line: about one minute is left. Begin a gentle goodbye when it fits.)" : "",
+      stop: new AbortController(), sound: new AbortController(), sentences: [], first: null, onSentence: null, done: Promise.resolve({ tool: null, refused: false }),
+    };
+    const cutter = new Sentences((s) => {
+      draft.sentences.push(s);
+      if (draft.sentences.length === 1) draft.first = ahead(this.d.speak(s, "", draft.sound.signal));
+      draft.onSentence?.(s);
+    });
+    const history = this.history.map((t) => ({ ...t }));
+    add(history, "user", said);
+    if (draft.note) add(history, "user", draft.note);
+    draft.done = this.d.brain
+      .reply({ about: this.d.about, history, signal: draft.stop.signal, onText: (t) => !draft.stop.signal.aborted && cutter.push(t) })
+      .then((r) => {
+        if (r.tool !== "get_help" && !draft.stop.signal.aborted) cutter.flush();
+        return r;
+      });
+    draft.done.catch(() => {});
+    return (this.draft = draft);
   }
 
   private answer() {
-    const said = [...this.pending, this.partial].filter(Boolean).join(" ");
+    const draft = this.prepare(this.said());
+    this.draft = null;
     this.voiced = false;
     this.pending = [];
     this.partial = "";
     this.player.reset();
-    this.remember("user", said);
-    if (!this.lateNote && this.now() - this.startedAt > this.d.maxMs - 75_000) {
+    this.remember("user", draft.said);
+    if (draft.note) {
       this.lateNote = true;
-      this.remember("user", "(Note from the phone line: about one minute is left. Begin a gentle goodbye when it fits.)");
+      this.remember("user", draft.note);
     }
-    const turn = (this.turn = new AbortController());
+    const turn = (this.turn = draft.stop);
+    this.speechStop.signal.addEventListener("abort", () => draft.sound.abort(), { once: true });
     const full: string[] = [];
-    const cutter = new Sentences((s) => {
+    draft.onSentence = (s) => {
+      if (this.turn !== turn) return;
       full.push(s);
-      this.voice(s, full.slice(0, -1).join(" "));
-    });
-    this.d.brain
-      .reply({ about: this.d.about, history: [...this.history], signal: turn.signal, onText: (t) => this.turn === turn && cutter.push(t) })
+      this.voice(s, full.slice(0, -1).join(" "), full.length === 1 ? draft.first : null);
+    };
+    draft.sentences.slice().forEach(draft.onSentence);
+    draft.done
       .then((r) => {
         if (this.turn !== turn) return;
-        if (r.tool === "get_help") {
-          this.turn = null;
-          return this.end("help");
-        }
-        cutter.flush();
-        this.failures = 0;
         this.turn = null;
+        if (r.tool === "get_help") return this.end("help");
+        this.failures = 0;
         if (r.tool === "say_goodbye") {
           if (!full.length) this.voice(this.d.goodbye, "");
           this.outcome = "goodbye";
@@ -267,20 +352,21 @@ export class MomCall {
   }
 
   private sayLine(text: string) {
+    this.dropDraft();
     this.player.reset();
     this.remember("assistant", text);
     this.voice(text, "");
   }
 
   /** Makes one sentence of her voice. Each starts as soon as the one before is fully made. */
-  private voice(text: string, before: string) {
+  private voice(text: string, before: string, ready: AsyncIterable<Buffer> | null = null) {
     const slot = this.player.add(text);
     const { signal } = this.speechStop;
     this.show("her");
     this.d.publish({ caption: this.player.text() });
     this.speech = this.speech.then(async () => {
       try {
-        for await (const chunk of this.d.speak(text, before, signal)) {
+        for await (const chunk of ready ?? this.d.speak(text, before, signal)) {
           if (signal.aborted) return;
           slot.push(chunk);
           this.player.pump(this.now());
@@ -311,6 +397,7 @@ export class MomCall {
   close(): Outcome {
     this.turn?.abort();
     this.turn = null;
+    this.dropDraft();
     this.speechStop.abort();
     if (!this.finished) {
       this.finished = true;

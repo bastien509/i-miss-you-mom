@@ -120,6 +120,62 @@ describe("a call", () => {
     expect(s.seen[0].at(-1)!.content).toBe("I wanted to tell you that I had a daughter.");
   });
 
+  it("prepares her answer while she waits, and says it only when the caller is done", async () => {
+    const s = setup(["You kept it."]);
+    s.call.start("MZ1");
+    await s.run(2000);
+    const media = () => s.sent.filter((m) => m.event === "media").length;
+    const before = media();
+    await s.run(1000, loud);
+    s.call.text("I kept your radio.", true);
+    await s.run(300);
+    expect(s.seen).toHaveLength(1);
+    expect(s.spoken).toContain("You kept it.");
+    expect(media()).toBe(before);
+    expect(s.call.history.at(-1)?.role).toBe("assistant");
+    await s.run(900);
+    expect(media()).toBeGreaterThan(before);
+    expect(s.seen).toHaveLength(1);
+    expect(s.spoken.filter((t) => t === "You kept it.")).toHaveLength(1);
+    expect(s.call.history.slice(-2).map((t) => t.content)).toEqual(["I kept your radio.", "You kept it."]);
+  });
+
+  it("throws the draft away, unheard and forgotten, when the caller goes on", async () => {
+    const s = setup(["A draft nobody hears.", "I know, baby."]);
+    s.call.start("MZ1");
+    await s.run(2000);
+    const before = s.sent.length;
+    s.call.text("I miss you.", true);
+    await s.run(400);
+    expect(s.seen).toHaveLength(1);
+    s.call.text("I really do.", true);
+    await s.run(100);
+    expect(s.sent).toHaveLength(before);
+    await s.run(1500);
+    expect(s.seen.at(-1)?.at(-1)?.content).toBe("I miss you. I really do.");
+    expect(JSON.stringify(s.call.history)).not.toContain("draft");
+    expect(s.call.history.at(-1)?.content).toBe("I know, baby.");
+  });
+
+  it("does not end the call when the sound of a draft fails and the draft is thrown away", async () => {
+    let n = 0;
+    const s = setup(["One.", "Two."], {
+      async *speak(t: string) {
+        if (t === "One." && ++n) throw new Error("voice service down");
+        yield Buffer.alloc(800, 1);
+      },
+    });
+    s.call.start("MZ1");
+    await s.run(1500);
+    s.call.text("I miss you.", true);
+    await s.run(300);
+    expect(n).toBe(1);
+    s.call.text("I really do.", true);
+    await s.run(1500);
+    expect(s.finish).not.toHaveBeenCalled();
+    expect(s.call.history.at(-1)?.content).toBe("Two.");
+  });
+
   it("counts her patience from the caller's voice, so late words don't make them wait twice", async () => {
     const s = setup(["Yes."]);
     s.call.start("MZ1");
