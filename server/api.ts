@@ -188,7 +188,7 @@ export class Api {
 
   /** What the family listens to on the page. Made again when her voice or her words change. */
   private forgetHello(id: string) {
-    for (const name of ["hello.mp3", "spare.mp3"]) this.store.deleteFile(id, name);
+    for (const name of ["hello.mp3", "now.mp3", "spare.mp3"]) this.store.deleteFile(id, name);
   }
 
   private async manage(req: Req, res: Res, m: Memorial, rest: string, method: string, url: URL, done: (v?: unknown) => boolean) {
@@ -309,7 +309,7 @@ export class Api {
       const spare = url.searchParams.get("copy") === "spare";
       const voice = spare ? m.spare?.voiceId : m.voiceId;
       if (!voice) throw new HttpError(404, "Not found.");
-      const name = spare ? "spare.mp3" : "hello.mp3";
+      const name = spare ? "spare.mp3" : "now.mp3";
       let file = this.store.readFile(m.id, name);
       if (!file) {
         limit(req, "hello", 20);
