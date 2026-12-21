@@ -41,7 +41,7 @@ async function play(c: Case) {
     speak: (text, before, signal) => speak(VOICE, text, signal, before),
     publish: () => {},
     finish: (o) => void (done = o),
-    about: about(family, "child"), opening: opening(family, "child"), goodbye: family.goodbye, maxMs: 600_000, canRecord: true,
+    about: () => about(family, "child"), opening: opening(family, "child"), goodbye: family.goodbye, maxMs: 600_000, canRecord: true,
   });
   call.start("test");
   const beat = setInterval(() => (call.audio(talking ? loud : quiet), call.tick()), 20);

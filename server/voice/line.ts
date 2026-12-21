@@ -295,7 +295,7 @@ export class PhoneLine {
             if (line) line.outcome = o;
             ws.close();
           },
-          about: about(m, t.relation),
+          about: () => about(this.store.get(m.id) ?? m, t.relation),
           opening: t.back ? "I'm here. Take your time." : opening(m, t.relation),
           goodbye,
           maxMs: config.maxCallMinutes * 60_000,

@@ -12,7 +12,8 @@ export interface CallDeps {
   publish(p: Partial<LiveState>): void;
   /** Called once, when she has finished and the line should move on. */
   finish(o: Outcome): void;
-  about: string;
+  /** What she knows. Asked before every answer, so a change the family makes is heard in the same call. */
+  about(): string;
   opening: string;
   goodbye: string;
   maxMs: number;
@@ -299,7 +300,7 @@ export class MomCall {
     add(history, "user", said);
     if (draft.note) add(history, "user", draft.note);
     draft.done = this.d.brain
-      .reply({ about: this.d.about, history, signal: draft.stop.signal, onText: (t) => !draft.stop.signal.aborted && cutter.push(t) })
+      .reply({ about: this.d.about(), history, signal: draft.stop.signal, onText: (t) => !draft.stop.signal.aborted && cutter.push(t) })
       .then((r) => {
         if (r.tool !== "get_help" && !draft.stop.signal.aborted) cutter.flush();
         return r;

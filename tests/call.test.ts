@@ -31,7 +31,7 @@ function setup(replies: (string | { text: string; tool: "say_goodbye" | "get_hel
   };
   const call = new MomCall(
     {
-      send: (m) => void sent.push(m as { event: string }), brain, finish, publish: () => {}, about: "", opening: "Hi, baby. It's Mom.", goodbye: "Sleep well.", maxMs: 600_000, canRecord: true,
+      send: (m) => void sent.push(m as { event: string }), brain, finish, publish: () => {}, about: () => "", opening: "Hi, baby. It's Mom.", goodbye: "Sleep well.", maxMs: 600_000, canRecord: true,
       async *speak(t) {
         spoken.push(t);
         yield Buffer.alloc(t.split(" ").length * 800, 1);

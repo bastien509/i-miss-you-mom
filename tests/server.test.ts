@@ -18,9 +18,11 @@ const dir = mkdtempSync(join(tmpdir(), "mom-test-"));
 const store = new Store(dir, new Vault("test-secret-test-secret-test-secret-1234"));
 const spokenIds: string[] = [];
 const spokenTexts: string[] = [];
+/** What she was told she knows, for her latest answer. */
+let known = "";
 const app = createApp({
   store,
-  brain: { reply: async ({ history, onText }) => (onText(`You said: ${history.at(-1)!.content}`), { tool: null, refused: false }) },
+  brain: { reply: async ({ about, history, onText }) => ((known = about), onText(`You said: ${history.at(-1)!.content}`), { tool: null, refused: false }) },
   async *speak(voice, text) {
     spokenIds.push(voice);
     spokenTexts.push(text);
@@ -156,6 +158,23 @@ describe("the phone line", () => {
     await vi.waitFor(() => expect(again.got.some((e) => e.event === "media")).toBe(true));
     again.ws.close();
     await again.closed;
+  });
+  it("knows a memory the family changes while the call is going on", async () => {
+    const m = make();
+    const c = await connect("CAlive", (await hook(`/voice/${m.id}/incoming`, { CallSid: "CAlive", From: "+15551230000" })).text);
+    const say = async (transcript: string, n: string) => {
+      known = "";
+      await hook(`/voice/${m.id}/words`, { CallSid: "CAlive", TranscriptionEvent: "transcription-content", Final: "true", SequenceId: n, TranscriptionData: JSON.stringify({ transcript }) });
+      await vi.waitFor(() => expect(known).not.toBe(""), 6000);
+    };
+    await say("Tell me about your soup.", "1");
+    expect(known).toContain("SECRET SOUP");
+    expect((await call(`/api/m/${m.id}/memories/1`, { method: "PATCH", cookie: m.cookie, body: { text: "LEMON SOUP" } })).status).toBe(200);
+    await say("And what was in it?", "2");
+    expect(known).toContain("LEMON SOUP");
+    expect(known).not.toContain("SECRET SOUP");
+    c.ws.close();
+    await c.closed;
   });
   it("saves a memory told by phone, as private", async () => {
     const m = make();
