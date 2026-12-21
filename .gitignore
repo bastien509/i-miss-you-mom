@@ -1,0 +1,16 @@
+node_modules
+.next
+.env
+.env.*
+!.env.example
+private
+data
+.claude
+*.log
+
+# Family pictures are not part of the code
+public/mom
+*.tsbuildinfo
+next-env.d.ts
+build
+AGENTS.md

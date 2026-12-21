@@ -1,0 +1,102 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-family), sans-serif;
+  --font-heading: var(--font-family), sans-serif;
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* The colours come from her photo: the pink of her blouse, the wine of its flowers. */
+:root {
+  --background: #f2c4c8;
+  --foreground: #3a0d1b;
+  --card: #f8dcde;
+  --card-foreground: #3a0d1b;
+  --popover: #fbeced;
+  --popover-foreground: #3a0d1b;
+  --primary: #3a0d1b;
+  --primary-foreground: #fbe6e8;
+  --secondary: #e9aeb5;
+  --secondary-foreground: #3a0d1b;
+  --muted: #f8dcde;
+  --muted-foreground: #6d2f40;
+  --accent: #e9aeb5;
+  --accent-foreground: #3a0d1b;
+  --destructive: #98132f;
+  --border: #dd97a1;
+  --input: #a2596a;
+  --ring: #3a0d1b;
+  --rasp: #9a1b3f;
+  --call: #17663f;
+  --radius: 0.75rem;
+}
+
+@theme inline {
+  --color-rasp: var(--rasp);
+  --color-call: var(--call);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+    scroll-behavior: smooth;
+  }
+  body {
+    font-size: 1.125rem;
+    line-height: 1.5;
+  }
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  ::selection {
+    background: var(--foreground);
+    color: var(--background);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

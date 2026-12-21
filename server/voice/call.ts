@@ -1,0 +1,314 @@
+import type { LiveState } from "../live";
+import type { Outcome } from "../store";
+import { Player, Sentences, VoiceDetector } from "./audio";
+import type { Brain, Turn } from "./brain";
+import { needsHelp, saysTheyAreAChild } from "./safety";
+
+export interface CallDeps {
+  /** Sends one message to the Twilio media stream. */
+  send(m: Record<string, unknown>): void;
+  brain: Brain;
+  speak(text: string, before: string, signal: AbortSignal): AsyncIterable<Buffer>;
+  publish(p: Partial<LiveState>): void;
+  /** Called once, when she has finished and the line should move on. */
+  finish(o: Outcome): void;
+  about: string;
+  opening: string;
+  goodbye: string;
+  maxMs: number;
+  /** Only her child can press star to add a memory. */
+  canRecord: boolean;
+  history?: Turn[];
+}
+
+const BACKCHANNEL = /^(?:(?:mm+|mhm|m?hm+|uh[- ]?huh|yeah|yes|yep|ok|okay|right|i know|aw+|oh|wow|sure)[\s,.!?-]*){1,3}$/i;
+const UNFINISHED = /\b(?:and|but|so|because|cause|or|if|when|that|the|a|my|to|i|um+|uh+|like|just|with|you know)[,.…]*$/i;
+const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
+
+/** The phone may hand her own voice back to us. Those words are not an interruption. */
+export function isEcho(heard: string, saying: string) {
+  const h = words(heard);
+  if (h.length < 2) return false;
+  const s = new Set(words(saying));
+  return h.filter((w) => s.has(w)).length / h.length >= 0.8;
+}
+
+/** How long to wait before answering. People who are grieving stop in the middle of a thought. */
+export const patience = (text: string) => (UNFINISHED.test(text.trim()) ? 2400 : /[.!?]$/.test(text.trim()) ? 750 : 1300);
+
+/**
+ * One phone call. Twilio Media Streams carries the sound both ways, Twilio Real-Time Transcription
+ * sends what the caller says, Claude decides what she says, and her voice goes back out in small pieces.
+ * Nothing here reads the clock by itself: tick() drives it, which is what makes it testable.
+ */
+export class MomCall {
+  readonly startedAt: number;
+  readonly history: Turn[];
+  outcome: Outcome | null = null;
+  private stream = "";
+  private player: Player;
+  private ear = new VoiceDetector();
+  private turn: AbortController | null = null;
+  private speech: Promise<void> = Promise.resolve();
+  private speechStop = new AbortController();
+  private pending: string[] = [];
+  private partial = "";
+  private heardAt = 0;
+  private quietSince = 0;
+  private quietStep = 0;
+  private suspectAt: number | null = null;
+  private failures = 0;
+  private finished = false;
+  private lateNote = false;
+  private everSpoke = false;
+
+  private showing: LiveState["speaking"] | null = null;
+
+  constructor(private d: CallDeps, private now: () => number = Date.now) {
+    this.startedAt = now();
+    this.history = d.history ? [...d.history] : [];
+    this.player = new Player(
+      (audio) => d.send({ event: "media", streamSid: this.stream, media: { payload: audio.toString("base64") } }),
+      () => d.send({ event: "clear", streamSid: this.stream }),
+    );
+  }
+
+  start(streamSid: string) {
+    this.stream = streamSid;
+    this.heardAt = this.quietSince = this.now();
+    this.d.publish({ status: "live" });
+    if (!this.history.length) this.history.push({ role: "user", content: "(The call connects.)" });
+    this.sayLine(this.d.opening);
+  }
+
+  /** The caller's sound, 50 times a second. */
+  audio(ulaw: Buffer) {
+    const change = this.ear.feed(ulaw);
+    const now = this.now();
+    if (change === "start") {
+      this.heardAt = now;
+      this.show("you");
+      // She stops at the first sound of a voice, and waits to see if it was really a word.
+      if (this.player.busy(now) && !this.player.paused && !this.outcome) {
+        this.player.pause(now);
+        this.suspectAt = now;
+      }
+    }
+    if (this.ear.speaking) this.heardAt = now;
+  }
+
+  /** Words from Twilio's transcription. They arrive as a growing guess, then as a final line. */
+  text(raw: string, final: boolean) {
+    const t = raw.trim();
+    if (!t || this.finished || this.outcome === "help") return;
+    const now = this.now();
+    const busy = this.player.busy(now);
+    if (busy && isEcho(t, this.player.text())) return this.carryOn(now);
+    if (needsHelp([...this.pending, t].join(" "))) return this.end("help");
+    if (saysTheyAreAChild(t) && final && !this.outcome) {
+      this.interrupt(now);
+      this.outcome = "goodbye";
+      return this.sayLine("Sweetheart, this line is only for grown-ups. Please go and talk to someone you trust, and tell them how you feel. Goodbye for now.");
+    }
+    if (this.outcome) return;
+    if (busy || this.turn) {
+      if (BACKCHANNEL.test(t)) return final ? this.carryOn(now) : undefined;
+      this.interrupt(now);
+    }
+    this.everSpoke = true;
+    this.heardAt = now;
+    this.quietStep = 0;
+    if (final) {
+      this.pending.push(t);
+      this.partial = "";
+    } else this.partial = t;
+  }
+
+  key(digit: string) {
+    if (this.finished) return;
+    if (digit === "0") this.end("help");
+    if (digit === "*" && this.d.canRecord) this.end("memory");
+  }
+
+  tick() {
+    if (this.finished || !this.stream) return;
+    const now = this.now();
+    this.player.pump(now);
+    // It was a cough, a door or the television: pick up where she stopped.
+    if (this.suspectAt !== null && now - this.suspectAt > 1100 && !this.ear.speaking && !this.partial) this.carryOn(now);
+    else if (this.suspectAt !== null && now - this.suspectAt > 5000 && !this.partial) this.carryOn(now);
+
+    const busy = this.player.busy(now) || this.turn !== null;
+    if (busy) this.quietSince = now;
+    if (this.outcome) {
+      if (!busy) this.finish(this.outcome);
+      return;
+    }
+    if (now - this.startedAt > this.d.maxMs) {
+      if (busy && now - this.startedAt < this.d.maxMs + 15_000) return;
+      this.interrupt(now);
+      this.outcome = "time";
+      return this.sayLine(`It's time for us to stop now. Go gently today. ${this.d.goodbye}`);
+    }
+    if (busy) return;
+    if (!this.ear.speaking && (this.pending.length || this.partial)) {
+      const wait = this.partial ? 1900 : patience(this.pending.join(" "));
+      if (now - this.heardAt >= wait) this.answer();
+      return;
+    }
+    if (this.ear.speaking) this.quietSince = now;
+    this.silence(now - this.quietSince);
+  }
+
+  private show(who: LiveState["speaking"]) {
+    if (this.showing !== who) this.d.publish({ speaking: (this.showing = who) });
+  }
+
+  /** Silence is part of these calls. She allows a lot of it, and never fills it with questions. */
+  private silence(ms: number) {
+    this.show("nobody");
+    if (this.quietStep === 0 && ms > 9_000) this.sayLine(this.everSpoke ? "Take your time." : "I'm here. Can you hear me?");
+    else if (this.quietStep === 1 && ms > 20_000) this.sayLine("It's all right to be quiet, too.");
+    else if (this.quietStep === 2 && ms > 35_000) {
+      this.outcome = this.everSpoke ? "goodbye" : "nobody";
+      this.sayLine(`I'll let you go now. ${this.d.goodbye}`);
+    } else return;
+    this.quietStep++;
+  }
+
+  private carryOn(now: number) {
+    this.suspectAt = null;
+    if (this.player.paused) this.player.resume(now);
+  }
+
+  /** The caller is talking: she stops, and only remembers the words that were really heard. */
+  private interrupt(now: number) {
+    this.suspectAt = null;
+    const cut = this.player.busy(now);
+    const wasWriting = this.turn !== null;
+    this.turn?.abort();
+    this.turn = null;
+    this.speechStop.abort();
+    this.speechStop = new AbortController();
+    this.speech = Promise.resolve();
+    const planned = this.player.text();
+    const heard = this.player.cancel(now);
+    if (wasWriting) {
+      if (heard) this.remember("assistant", `${heard}...`);
+    } else if (cut) {
+      const last = this.history.at(-1);
+      if (last?.role !== "assistant" || !last.content.endsWith(planned)) return;
+      last.content = `${last.content.slice(0, -planned.length)}${heard ? `${heard}...` : ""}`.trim();
+      if (!last.content) this.history.pop();
+    }
+  }
+
+  private remember(role: Turn["role"], content: string) {
+    const last = this.history.at(-1);
+    if (last?.role === role) last.content += ` ${content}`;
+    else this.history.push({ role, content });
+  }
+
+  private answer() {
+    const said = [...this.pending, this.partial].filter(Boolean).join(" ");
+    this.pending = [];
+    this.partial = "";
+    this.player.reset();
+    this.remember("user", said);
+    if (!this.lateNote && this.now() - this.startedAt > this.d.maxMs - 75_000) {
+      this.lateNote = true;
+      this.remember("user", "(Note from the phone line: about one minute is left. Begin a gentle goodbye when it fits.)");
+    }
+    const turn = (this.turn = new AbortController());
+    const full: string[] = [];
+    const cutter = new Sentences((s) => {
+      full.push(s);
+      this.voice(s, full.slice(0, -1).join(" "));
+    });
+    this.d.brain
+      .reply({ about: this.d.about, history: [...this.history], signal: turn.signal, onText: (t) => this.turn === turn && cutter.push(t) })
+      .then((r) => {
+        if (this.turn !== turn) return;
+        if (r.tool === "get_help") {
+          this.turn = null;
+          return this.end("help");
+        }
+        cutter.flush();
+        this.failures = 0;
+        this.turn = null;
+        if (r.tool === "say_goodbye") {
+          if (!full.length) this.voice(this.d.goodbye, "");
+          this.outcome = "goodbye";
+        } else if (!full.length) {
+          full.push("I'm listening.");
+          this.voice("I'm listening.", "");
+        }
+        this.remember("assistant", full.join(" ") || this.d.goodbye);
+      })
+      .catch((e) => {
+        if (this.turn !== turn) return;
+        this.turn = null;
+        this.fail(e);
+      });
+  }
+
+  private fail(e: unknown) {
+    console.error("[call]", e instanceof Error ? e.message.slice(0, 200) : "failed");
+    if (++this.failures > 1) return this.end("error");
+    this.sayLine("I lost you for a second. Say that again?");
+  }
+
+  private sayLine(text: string) {
+    this.player.reset();
+    this.remember("assistant", text);
+    this.voice(text, "");
+  }
+
+  /** Makes one sentence of her voice. Each starts as soon as the one before is fully made. */
+  private voice(text: string, before: string) {
+    const slot = this.player.add(text);
+    const { signal } = this.speechStop;
+    this.show("her");
+    this.d.publish({ caption: this.player.text() });
+    this.speech = this.speech.then(async () => {
+      try {
+        for await (const chunk of this.d.speak(text, before, signal)) {
+          if (signal.aborted) return;
+          slot.push(chunk);
+          this.player.pump(this.now());
+        }
+        slot.end();
+      } catch (e) {
+        if (signal.aborted) return;
+        slot.end();
+        console.error("[voice]", e instanceof Error ? e.message.slice(0, 200) : "failed");
+        this.end("error");
+      }
+    });
+  }
+
+  /** Stops her at once and moves the call on. */
+  private end(o: Outcome) {
+    this.interrupt(this.now());
+    this.outcome = o;
+    this.finish(o);
+  }
+  private finish(o: Outcome) {
+    if (this.finished) return;
+    this.finished = true;
+    this.d.publish({ status: "ended", speaking: "nobody", outcome: o });
+    this.d.finish(o);
+  }
+  /** The caller hung up, or the line closed. */
+  close(): Outcome {
+    this.turn?.abort();
+    this.turn = null;
+    this.speechStop.abort();
+    if (!this.finished) {
+      this.finished = true;
+      this.outcome ??= "hung_up";
+      this.d.publish({ status: "ended", speaking: "nobody", outcome: this.outcome });
+    }
+    return this.outcome ?? "hung_up";
+  }
+}

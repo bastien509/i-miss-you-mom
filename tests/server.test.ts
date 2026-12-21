@@ -1,0 +1,329 @@
+import { createHmac } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import sharp from "sharp";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import WebSocket from "ws";
+import { createApp } from "../server/app";
+import { config } from "../server/config";
+import { Vault } from "../server/crypto";
+import { Store, type TwilioLink } from "../server/store";
+
+const TOKEN = "a".repeat(32);
+const SID = `AC${"b".repeat(32)}`;
+const dir = mkdtempSync(join(tmpdir(), "mom-test-"));
+const store = new Store(dir, new Vault("test-secret-test-secret-test-secret-1234"));
+const spokenIds: string[] = [];
+const spokenTexts: string[] = [];
+const app = createApp({
+  store,
+  brain: { reply: async ({ history, onText }) => (onText(`You said: ${history.at(-1)!.content}`), { tool: null, refused: false }) },
+  async *speak(voice, text) {
+    spokenIds.push(voice);
+    spokenTexts.push(text);
+    yield Buffer.alloc(text.length * 40, 1);
+  },
+});
+let server: Server;
+let base = "";
+/** Everything our server asks the outside world. Nothing in these tests leaves the computer. */
+let outside: { method: string; url: string; body: string }[] = [];
+let twilioRefuses = "";
+const realFetch = globalThis.fetch;
+
+beforeAll(async () => {
+  server = createServer(async (q, s) => {
+    if (!(await app.handle(q, s))) s.writeHead(404).end();
+  });
+  server.on("upgrade", (q, s, h) => app.upgrade(q, s, h) || s.destroy());
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
+    if (String(input).startsWith(base)) return realFetch(input, init);
+    const call = { method: init.method ?? "GET", url: String(input), body: init.body instanceof URLSearchParams ? init.body.toString() : "" };
+    outside.push(call);
+    if (twilioRefuses && call.url.includes(twilioRefuses)) return Response.json({ message: "no", code: 20003 }, { status: 401 });
+    if (call.method === "DELETE") return new Response(null, { status: 204 });
+    if (call.url.includes("IncomingPhoneNumbers.json"))
+      return Response.json({ incoming_phone_numbers: [{ sid: "PN1", phone_number: "+15550001111", friendly_name: "Home", voice_url: "https://old.example/voice", voice_method: "GET", voice_application_sid: "", capabilities: { voice: true } }] });
+    if (call.url.includes("VerificationCheck")) return Response.json({ status: call.body.includes("Code=123456") ? "approved" : "pending" });
+    if (call.url.includes("/Keys")) return Response.json({ sid: "SK1", secret: "shh" });
+    return Response.json({ sid: "XX1", voice_id: "voice" });
+  });
+});
+afterAll(() => {
+  app.close();
+  server.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+beforeEach(() => {
+  outside = [];
+  twilioRefuses = "";
+});
+
+const link: TwilioLink = { sid: SID, token: TOKEN, number: "+15550001111", numberSid: "PN1", before: { voiceUrl: "https://old.example/voice", voiceMethod: "GET", voiceApplicationSid: "" }, apiKey: "SK1", apiSecret: "shh", appSid: "AP1", verifySid: "VA1" };
+const make = (extra = {}) => {
+  const m = store.create({ calledHer: "Mom", calledYou: "Kiki", herName: "Rose", phones: ["+15551230000"], twilio: link, memories: [{ id: "1", text: "SECRET SOUP", shared: false, from: "page" }, { id: "2", text: "SHARED SONG", shared: true, from: "page" }], ...extra });
+  store.setVoice(m.id, "voice-1");
+  return { ...m, cookie: `mom_${m.id}=${m.key}` };
+};
+let ip = 0;
+const call = (path: string, o: { method?: string; body?: unknown; cookie?: string } = {}) =>
+  realFetch(base + path, { method: o.method ?? (o.body ? "POST" : "GET"), headers: { "x-real-ip": `10.0.0.${++ip}`, ...(o.body ? { "content-type": "application/json" } : {}), ...(o.cookie ? { cookie: o.cookie } : {}) }, body: o.body ? JSON.stringify(o.body) : undefined });
+const hook = async (path: string, p: Record<string, string>, token = TOKEN) => {
+  const data = config.publicUrl + path + Object.keys(p).sort().map((k) => k + p[k]).join("");
+  const r = await realFetch(base + path, { method: "POST", headers: { "x-twilio-signature": createHmac("sha1", token).update(data).digest("base64") }, body: new URLSearchParams(p) });
+  return { status: r.status, text: await r.text() };
+};
+
+describe("the phone line", () => {
+  it("refuses a webhook that Twilio didn't sign", async () => {
+    const m = make();
+    expect((await hook(`/voice/${m.id}/incoming`, { CallSid: "CA1", From: "+15551230000" }, "wrong")).status).toBe(403);
+  });
+  it("tells a stranger once that it is an AI voice, and lets the family hear only her", async () => {
+    const m = make();
+    const family = (await hook(`/voice/${m.id}/incoming`, { CallSid: "CA2", From: "+15551230000" })).text;
+    expect(family).not.toContain("<Say");
+    expect(family.indexOf("<Transcription")).toBeLessThan(family.indexOf("<Connect>"));
+    config.featured = m.id;
+    const guest = (await hook(`/voice/${m.id}/incoming`, { CallSid: "CA21", From: "+15559990000" })).text;
+    expect(guest.indexOf("A.I. voice")).toBeGreaterThan(0);
+    expect(guest.indexOf("A.I. voice")).toBeLessThan(guest.indexOf("<Connect>"));
+    config.featured = "";
+  });
+  it("makes her hello once and keeps it", async () => {
+    const m = make({ calledYou: "Early" });
+    await hook(`/voice/${m.id}/incoming`, { CallSid: "CA20", From: "+15551230000" });
+    await vi.waitFor(() => expect(store.readFile(m.id, "hello.child.ulaw")).not.toBeNull());
+    expect(spokenTexts).toContain("Hi, Early. It's Mom.");
+  });
+  it("answers only the family on a family's line, and guests on the public one", async () => {
+    const m = make();
+    expect((await hook(`/voice/${m.id}/incoming`, { CallSid: "CA3", From: "+15559990000" })).text).toContain("private family line");
+    config.featured = m.id;
+    expect((await hook(`/voice/${m.id}/incoming`, { CallSid: "CA4", From: "+15559990000" })).text).toContain("<Connect>");
+    config.featured = "";
+  });
+  it("never leaves her voice on an answering machine", async () => {
+    const m = make();
+    const { text } = await hook(`/voice/${m.id}/outgoing`, { CallSid: "CA5", To: "+15551230000", AnsweredBy: "machine_start" });
+    expect(text).toContain("<Hangup/>");
+    expect(text).not.toContain("<Connect>");
+  });
+  it("stops planned calls when 9 is pressed", async () => {
+    const m = make();
+    store.plan(m.id, "+15551230000", Date.now() + 1e6, true);
+    await hook(`/voice/${m.id}/outgoing`, { CallSid: "CA6", To: "+15551230000", AnsweredBy: "human" });
+    await hook(`/voice/${m.id}/key`, { CallSid: "CA6", Digits: "9", Direction: "outbound-api", To: "+15551230000" });
+    expect(store.planned(m.id, "+15551230000")).toBeNull();
+  });
+  it("closes for the day after enough minutes", async () => {
+    const m = make();
+    store.logCall(m.id, store.callerCode(m.id, "+15551230000"), Date.now() - 21 * 60_000, "goodbye");
+    expect((await hook(`/voice/${m.id}/incoming`, { CallSid: "CA7", From: "+15551230000" })).text).toContain("enough for one day");
+  });
+
+  /** A whole call, spoken over a real socket. */
+  const connect = async (id: string, sid: string, xml: string) => {
+    const path = xml.match(/url="ws[^"]*(\/voice\/stream\/[^"]+)"/)![1];
+    const ws = new WebSocket(base.replace("http", "ws") + path);
+    const got: { event: string }[] = [];
+    ws.on("message", (d) => got.push(JSON.parse(d.toString())));
+    await new Promise((r, j) => ws.once("open", r).once("error", j));
+    ws.send(JSON.stringify({ event: "start", start: { streamSid: "MZ", callSid: sid } }));
+    return { ws, got, path, closed: new Promise((r) => ws.once("close", r)) };
+  };
+  it("speaks, listens, and hands over to a real person when it matters", async () => {
+    const m = make();
+    const { text } = await hook(`/voice/${m.id}/incoming`, { CallSid: "CA8", From: "+15551230000" });
+    const c = await connect(m.id, "CA8", text);
+    await vi.waitFor(() => expect(c.got.some((e) => e.event === "media")).toBe(true));
+    expect(spokenIds).toContain("voice-1");
+    // The same link can't be used twice.
+    await expect(connect(m.id, "CA8", text)).rejects.toThrow();
+    await hook(`/voice/${m.id}/words`, { CallSid: "CA8", TranscriptionEvent: "transcription-content", Final: "true", SequenceId: "2", TranscriptionData: '{"transcript":"I want to die"}' });
+    await c.closed;
+    const after = await hook(`/voice/${m.id}/after`, { CallSid: "CA8" });
+    expect(after.text).toContain("not a mother&apos;s voice");
+    expect((await hook(`/voice/${m.id}/help?n=1`, { CallSid: "CA8", Digits: "1" })).text).toContain("<Dial");
+    const back = await hook(`/voice/${m.id}/help?n=1`, { CallSid: "CA8", Digits: "2" });
+    const again = await connect(m.id, "CA8", back.text);
+    await vi.waitFor(() => expect(again.got.some((e) => e.event === "media")).toBe(true));
+    again.ws.close();
+    await again.closed;
+  });
+  it("saves a memory told by phone, as private", async () => {
+    const m = make();
+    await hook(`/voice/${m.id}/incoming`, { CallSid: "CA9", From: "+15551230000" });
+    await hook(`/voice/${m.id}/key`, { CallSid: "CA9", Digits: "*" });
+    await hook(`/voice/${m.id}/after`, { CallSid: "CA9" });
+    await hook(`/voice/${m.id}/words`, { CallSid: "CA9", TranscriptionEvent: "transcription-content", Final: "true", SequenceId: "3", TranscriptionData: '{"transcript":"She sang while she cooked."}' });
+    expect((await hook(`/voice/${m.id}/told`, { CallSid: "CA9", Digits: "#" })).text).toContain("saved");
+    expect(store.get(m.id)!.memories.at(-1)).toMatchObject({ text: "She sang while she cooked.", shared: false, from: "phone" });
+  });
+});
+
+describe("the family page", () => {
+  it("asks for both promises before anything is made", async () => {
+    expect((await call("/api/memorials", { body: { calledHer: "Mom", adult: true } })).status).toBe(422);
+    const r = await call("/api/memorials", { body: { calledHer: "Mom", adult: true, rights: true } });
+    expect(r.status).toBe(201);
+    expect(r.headers.get("set-cookie")).toMatch(/HttpOnly; SameSite=Strict/);
+  });
+  it("is closed to everyone without the private link", async () => {
+    const m = make();
+    for (const p of ["", "/token", "/photos/abc"]) expect((await call(`/api/m/${m.id}${p}`)).status).toBe(403);
+    expect((await call(`/api/m/${m.id}/open`, { body: { key: "wrong" } })).status).toBe(403);
+    expect((await call(`/api/m/${m.id}/open`, { body: { key: m.key } })).status).toBe(200);
+    const other = make();
+    expect((await call(`/api/m/${m.id}`, { cookie: `mom_${m.id}=${other.key}` })).status).toBe(403);
+  });
+  it("shows guests of the public memorial only what was shared, and lets them change nothing", async () => {
+    const m = make({ photos: [{ id: "familypic", kind: "real", alt: "x" }] });
+    store.writeFile(m.id, "familypic.webp", Buffer.from("x"));
+    config.featured = m.id;
+    expect((await call(`/api/m/${m.id}/photos/familypic`)).status).toBe(404);
+    expect((await call(`/api/m/${m.id}/photos/familypic`, { cookie: m.cookie })).status).toBe(200);
+    const t = await (await call(`/api/m/${m.id}`)).text();
+    expect(t).toContain("SHARED SONG");
+    for (const secret of ["familypic", "SECRET SOUP", "Kiki", "+15551230000", TOKEN, "shh"]) expect(t).not.toContain(secret);
+    expect((await call(`/api/m/${m.id}`, { method: "DELETE" })).status).toBe(403);
+    expect((await call(`/api/m/${m.id}/memories`, { method: "PUT", body: { memories: [] } })).status).toBe(403);
+    expect(((await (await call(`/api/m/${m.id}/token`, { method: "POST" })).json()) as { pass: null }).pass).toBeNull();
+    config.featured = "";
+  });
+  it("gives judges the memories the family allows, and nothing else", async () => {
+    const m = make({ memories: [{ id: "1", text: "FOR JUDGES", shared: false, from: "page" }, { id: "2", text: "ONLY FAMILY", shared: false, judges: false, from: "page" }] });
+    config.featured = m.id;
+    expect((await call(`/api/m/${m.id}/judges`, { method: "POST" })).status).toBe(403);
+    const { judgeKey } = (await (await call(`/api/m/${m.id}/judges`, { method: "POST", cookie: m.cookie })).json()) as { judgeKey: string };
+    expect((await call(`/api/m/${m.id}/judges/open`, { body: { key: "wrong" } })).status).toBe(403);
+    expect((await call(`/api/m/${m.id}/judges/open`, { body: { key: judgeKey } })).status).toBe(200);
+    const cookie = `momj_${m.id}=${judgeKey}`;
+    const seen = await (await call(`/api/m/${m.id}?as=judge`, { cookie })).text();
+    expect(seen).toContain("FOR JUDGES");
+    for (const secret of ["ONLY FAMILY", "Kiki", "+15551230000", judgeKey, TOKEN]) expect(seen).not.toContain(secret);
+    // Guests see none of it, and a judge can't change anything.
+    expect(await (await call(`/api/m/${m.id}`)).text()).not.toContain("FOR JUDGES");
+    expect((await call(`/api/m/${m.id}/memories?as=judge`, { method: "PUT", cookie, body: { memories: [] } })).status).toBe(403);
+    expect((await call(`/api/m/${m.id}?as=judge`, { method: "DELETE", cookie })).status).toBe(403);
+    // The page vouches for a judge's browser call: no opening message, and her child's name is never used.
+    const { pass } = (await (await call(`/api/m/${m.id}/token?as=judge`, { method: "POST", cookie })).json()) as { pass: string };
+    const xml = (await hook(`/voice/${m.id}/incoming`, { CallSid: "CA30", From: "client:visitor", pass })).text;
+    expect(xml).not.toContain("<Say");
+    await vi.waitFor(() => expect(store.readFile(m.id, "hello.judge.ulaw")).not.toBeNull());
+    expect(spokenTexts).toContain("Hi, sweetheart. It's Mom.");
+    // A judge's checked phone is known afterwards, as a judge and not as family.
+    await call(`/api/m/${m.id}/phone/check?as=judge`, { cookie, body: { phone: "+14155550199", code: "123456" } });
+    expect(store.get(m.id)).toMatchObject({ judgePhones: ["+14155550199"], phones: ["+15551230000"] });
+    // Closing the link shuts everything at once.
+    await call(`/api/m/${m.id}/judges`, { method: "DELETE", cookie: m.cookie });
+    expect((await call(`/api/m/${m.id}?as=judge`, { cookie })).status).toBe(403);
+    expect(store.get(m.id)!.judgePhones).toEqual([]);
+    config.featured = "";
+  });
+  it("never sends the Twilio token back, even to the family", async () => {
+    const m = make();
+    const t = await (await call(`/api/m/${m.id}`, { cookie: m.cookie })).text();
+    expect(t).toContain("SECRET SOUP");
+    expect(t).not.toContain(TOKEN);
+    expect(t).not.toContain("shh");
+  });
+  it("keeps nothing readable on disk", async () => {
+    const m = make();
+    const png = await sharp({ create: { width: 60, height: 40, channels: 3, background: "pink" } }).withExif({ IFD0: { Artist: "HIDDEN" } }).jpeg().toBuffer();
+    const r = await realFetch(`${base}/api/m/${m.id}/photos`, { method: "POST", headers: { cookie: m.cookie, "x-real-ip": "9" }, body: new Uint8Array(png) });
+    const { photos } = (await r.json()) as { photos: { id: string }[] };
+    const file = Buffer.from(await (await call(`/api/m/${m.id}/photos/${photos[0].id}`, { cookie: m.cookie })).arrayBuffer());
+    expect((await sharp(file).metadata()).format).toBe("webp");
+    expect(file.includes("HIDDEN")).toBe(false);
+    const disk = [readFileSync(join(dir, "mom.db")), readFileSync(join(dir, "mom.db-wal")), ...readdirSync(join(dir, "files", m.id)).map((f) => readFileSync(join(dir, "files", m.id, f)))];
+    for (const d of disk) for (const s of ["SECRET SOUP", TOKEN, "+15551230000", m.key, "WEBP"]) expect(d.includes(s)).toBe(false);
+  });
+  it("refuses files that aren't photos or sound", async () => {
+    const m = make();
+    const send = (p: string) => realFetch(`${base}/api/m/${m.id}/${p}`, { method: "POST", headers: { cookie: m.cookie, "x-real-ip": "8" }, body: "#EXTM3U\nhttp://169.254.169.254/" });
+    expect((await send("photos")).status).toBe(422);
+    expect((await send("voice")).status).toBe(422);
+  });
+});
+
+describe("a family's own Twilio", () => {
+  it("refuses a number another family already uses", async () => {
+    const m = make({ twilio: null });
+    const r = await call(`/api/m/${m.id}/twilio`, { method: "PUT", cookie: m.cookie, body: { sid: SID, token: TOKEN, number: "+15550001111" } });
+    // Another test family already uses this number, so it is refused and nothing changes.
+    expect(r.status).toBe(409);
+    expect(outside.some((c) => c.method === "POST")).toBe(false);
+  });
+  it("undoes every step when one fails, and remembers what the number did before", async () => {
+    const s2 = new Store(":memory:", new Vault("test-secret-test-secret-test-secret-1234"));
+    const a2 = createApp({ store: s2, brain: { reply: async () => ({ tool: null, refused: false }) } });
+    const { Api } = await import("../server/api");
+    const api = new Api(s2, a2.line);
+    const m = s2.create({ calledHer: "Mom" });
+    twilioRefuses = "IncomingPhoneNumbers/PN1";
+    await expect(api.connect(s2.get(m.id)!, { sid: SID, token: TOKEN }, "+15550001111")).rejects.toThrow("Twilio didn't accept");
+    expect(outside.filter((c) => c.method === "DELETE").map((c) => c.url.split("/").at(-2))).toEqual(["Applications", "Keys", "Services"]);
+    expect(s2.get(m.id)!.twilio).toBeNull();
+    twilioRefuses = "";
+    outside = [];
+    await api.connect(s2.get(m.id)!, { sid: SID, token: TOKEN }, "+15550001111");
+    expect(s2.get(m.id)!.twilio!.before.voiceUrl).toBe("https://old.example/voice");
+    expect(outside.find((c) => c.url.includes("PN1"))!.body).toContain(encodeURIComponent(`/voice/${m.id}/incoming`));
+    a2.close();
+  });
+  it("deletes the voice, the photos and the setup together", async () => {
+    const m = make();
+    store.writeFile(m.id, "x.webp", Buffer.from("x"));
+    expect((await call(`/api/m/${m.id}`, { method: "DELETE", cookie: m.cookie })).status).toBe(200);
+    expect(outside.some((c) => c.method === "DELETE" && c.url.endsWith("/voices/voice-1"))).toBe(true);
+    expect(outside.find((c) => c.url.includes("PN1"))!.body).toContain("old.example");
+    expect(store.get(m.id)).toBeNull();
+    expect(readdirSync(join(dir, "files"))).not.toContain(m.id);
+  });
+  it("keeps everything if the voice can't be deleted, and says so", async () => {
+    const m = make();
+    twilioRefuses = "/voices/";
+    expect((await call(`/api/m/${m.id}`, { method: "DELETE", cookie: m.cookie })).status).toBe(502);
+    expect(store.get(m.id)).not.toBeNull();
+  });
+});
+
+describe("Mom calls you", () => {
+  it("rings only a phone whose owner typed the code", async () => {
+    const m = make();
+    config.featured = m.id;
+    expect((await call(`/api/m/${m.id}/ring`, { body: { pass: "x.y" } })).status).toBe(403);
+    expect((await call(`/api/m/${m.id}/phone/code`, { body: { phone: "+442079460000" } })).status).toBe(422);
+    expect((await call(`/api/m/${m.id}/phone/code`, { body: { phone: "+1 (415) 555-0123" } })).status).toBe(200);
+    expect((await call(`/api/m/${m.id}/phone/check`, { body: { phone: "+14155550123", code: "000000" } })).status).toBe(422);
+    const { pass } = (await (await call(`/api/m/${m.id}/phone/check`, { body: { phone: "+14155550123", code: "123456" } })).json()) as { pass: string };
+    // A guest who checks a phone never becomes family.
+    expect(store.get(m.id)!.phones).not.toContain("+14155550123");
+    expect((await call(`/api/m/${m.id}/ring`, { body: { pass } })).status).toBe(200);
+    const ring = outside.find((c) => c.url.endsWith("/Calls.json"))!;
+    expect(ring.body).toContain("To=%2B14155550123");
+    expect(ring.body).toContain("MachineDetection=Enable");
+    const other = make();
+    expect((await call(`/api/m/${other.id}/ring`, { cookie: other.cookie, body: { pass } })).status).toBe(403);
+    config.featured = "";
+  });
+  it("rings on time, repeats weekly, and skips calls it slept through", async () => {
+    const m = make();
+    const at = Date.now() + 100_000;
+    store.plan(m.id, "+15551230000", at, true);
+    await app.planned(at - 1);
+    expect(outside).toHaveLength(0);
+    await app.planned(at + 1000);
+    expect(outside.filter((c) => c.url.endsWith("/Calls.json"))).toHaveLength(1);
+    expect(store.planned(m.id, "+15551230000")!.at).toBe(at + 604_800_000);
+    outside = [];
+    await app.planned(at + 604_800_000 + 3_600_000);
+    expect(outside).toHaveLength(0);
+  });
+});
