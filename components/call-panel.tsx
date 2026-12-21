@@ -3,19 +3,18 @@ import { LifeBuoy, Mic, MicOff, Phone, PhoneOff } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { pretty, type Memorial } from "@/lib/api";
-import { useCall } from "@/lib/use-call";
+import type { Call } from "@/lib/use-call";
 import { cn } from "@/lib/utils";
 
 const fade = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, y: -8 }, transition: { duration: 0.25 } };
 
 /** The two ways to reach her: a real phone, or this page. */
-export function CallPanel({ m }: { m: Memorial | null | undefined }) {
-  const call = useCall(m?.id ?? "", m?.as);
+export function CallPanel({ m, call, compact }: { m: Memorial | null | undefined; call: Call; compact?: boolean }) {
   const busy = call.status === "connecting" || call.status === "live";
   const who = call.live?.status === "live" ? call.live.speaking : null;
 
   return (
-    <div className="min-h-44" aria-live="polite">
+    <div className={compact ? "" : "min-h-44"} aria-live="polite">
       <AnimatePresence mode="wait" initial={false}>
         {busy ? (
           <motion.div key="busy" {...fade} className="max-w-xl">

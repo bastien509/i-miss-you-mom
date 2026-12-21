@@ -7,12 +7,14 @@ import { RingMe } from "@/components/ring-me";
 import { Footer, Row, Section } from "@/components/site-bits";
 import { Button } from "@/components/ui/button";
 import { api, say, type Memorial } from "@/lib/api";
+import { useCall } from "@/lib/use-call";
 
 /** A private invitation: judges call her as her child would, with the real memories the family chose. */
 export function JudgesPage({ id }: { id: string }) {
   const [m, setM] = useState<Memorial>();
   const [error, setError] = useState("");
   const started = useRef(false);
+  const call = useCall(id, "judge");
 
   useEffect(() => {
     if (started.current) return;
@@ -51,7 +53,7 @@ export function JudgesPage({ id }: { id: string }) {
           <div className="flex flex-col justify-end px-5 pt-10 pb-10 md:px-12 lg:pt-28 lg:pb-12">
             <h1 className="text-[clamp(3rem,6.4vw,6.5rem)] leading-[0.92] font-bold tracking-[-0.05em]">For this call, she is your mother</h1>
             <p className="mt-7 mb-8 max-w-[30em] text-xl text-muted-foreground">She will speak to you as she spoke to her own child, with real memories. Say hello, and tell her about your day.</p>
-            <CallPanel m={m} />
+            <CallPanel m={m} call={call} />
             <p className="mt-6 max-w-lg text-base text-muted-foreground">Her voice is an AI copy, made from her own recording with her family&apos;s agreement. Thank you for being gentle with it.</p>
           </div>
         </section>

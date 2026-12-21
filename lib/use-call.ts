@@ -29,6 +29,7 @@ const privateId = (key: string) => {
   }
 };
 
+export type Call = ReturnType<typeof useCall>;
 /** A call from this page, carried by the Twilio Voice SDK. */
 export function useCall(memorial: string, as?: "judge") {
   const [status, setStatus] = useState<CallStatus>("idle");

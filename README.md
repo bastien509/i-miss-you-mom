@@ -61,7 +61,7 @@ flowchart LR
 ## Make it yours
 
 1. Make a private page. You confirm that you have the right to use her voice and photos.
-2. Add her photos, and choose the part of a recording or a video where she is speaking.
+2. Add her photos, and choose the part of a recording or a video where she is speaking. If you find a better recording later, she keeps the voice she has until you have heard the new one and chosen it.
 3. Write down what you remember, and add, change or remove a memory whenever you like. She knows it from her next answer, even in the middle of a call. You can also call her number, press star, and tell a memory out loud.
 4. Connect a number from your own Twilio account.
 
