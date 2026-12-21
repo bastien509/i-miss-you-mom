@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { newId, type Vault } from "./crypto";
 
+export const MOST_MEMORIES = 60;
+export const MEMORY_LENGTH = 600;
 export interface Memory {
   id: string;
   text: string;

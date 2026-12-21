@@ -6,7 +6,7 @@ import { speak as elevenSpeak } from "../eleven";
 import type { Vault } from "../crypto";
 import { form, sendXml, type Req, type Res } from "../http";
 import { live } from "../live";
-import type { Memorial, Outcome, PlannedCall, Store } from "../store";
+import { MEMORY_LENGTH, MOST_MEMORIES, type Memorial, type Outcome, type PlannedCall, type Store } from "../store";
 import { fromTwilio, hangup, placeCall, say, twiml, xml, type Creds } from "../twilio";
 import type { Brain, Turn } from "./brain";
 import { MomCall } from "./call";
@@ -231,10 +231,11 @@ export class PhoneLine {
   }
 
   private told(m: Memorial, line: Line | undefined) {
-    const text = line?.memory?.join(" ").trim().slice(0, 600) ?? "";
+    const text = line?.memory?.join(" ").trim().slice(0, MEMORY_LENGTH) ?? "";
     if (line) line.memory = null;
     if (!line || line.ticket.relation !== "child" || !text) return twiml(say("I didn't hear a memory, so nothing was saved. Goodbye."), hangup);
-    this.store.update(m.id, (d) => ({ memories: [...d.memories, { id: `p${Date.now().toString(36)}`, text, shared: false, from: "phone" as const }].slice(-60) }));
+    if (m.memories.length >= MOST_MEMORIES) return twiml(say("Her page is full, so this memory wasn't saved. Remove one on your private page, then tell it again. Goodbye."), hangup);
+    this.store.update(m.id, (d) => ({ memories: [...d.memories, { id: `p${Date.now().toString(36)}`, text, shared: false, from: "phone" as const }] }));
     return twiml(say("Thank you. That memory is saved. You can read it, change it or remove it on your private page. Goodbye."), hangup);
   }
 

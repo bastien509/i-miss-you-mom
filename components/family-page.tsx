@@ -1,5 +1,5 @@
 "use client";
-import { Check, Copy, Trash2, Upload } from "lucide-react";
+import { Check, Copy, Pencil, Trash2, Upload } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CallPanel } from "@/components/call-panel";
@@ -71,6 +71,15 @@ export function FamilyPage({ id }: { id: string }) {
       }
     })();
   }, [id]);
+
+  const open = m !== null && !gone;
+  useEffect(() => {
+    if (!open) return;
+    // A memory told by phone, or by someone else in the family, is here when you come back to the page.
+    const refresh = () => document.visibilityState === "visible" && void api<FamilyMemorial>(`/m/${id}`).then((v) => "owner" in v && setM(v)).catch(() => {});
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [id, open]);
 
   const top = (
     <header className="px-5 py-5 font-semibold md:px-12 md:py-7">
@@ -307,58 +316,145 @@ const IDEAS = ["Something she always said", "A dish she made, and when", "What m
 function Memories({ m, set }: Props) {
   const a = useAction();
   const [text, setText] = useState("");
-  const save = (memories: Memory[]) => a.run(async () => set(await api<FamilyMemorial>(`/m/${m.id}/memories`, { method: "PUT", body: { memories } })));
-  const change = (id: string, to: Partial<Memory>) => save(m.memories.map((y) => (y.id === id ? { ...y, ...to } : y)));
+  /** The last one removed, shown where it was until it is put back or another change is made. */
+  const [removed, setRemoved] = useState<{ x: Memory; at: number } | null>(null);
+  const path = `/m/${m.id}/memories`;
+  const full = m.memories.length >= 60;
+  const rows: { x: Memory; gone: boolean }[] = m.memories.map((x) => ({ x, gone: false }));
+  if (removed) rows.splice(Math.min(removed.at, rows.length), 0, { x: removed.x, gone: true });
   return (
     <Section
       id="memories" title="Memories"
       intro={
         <>
           <p>She will speak only from what you write here. Short notes are fine.</p>
+          <p className="mt-4">Add, change or remove one whenever you like. She knows it from her next answer.</p>
           <p className="mt-4">You can also call her number from your phone, press star, and tell a memory out loud.</p>
         </>
       }
     >
       <form
         className="grid gap-3"
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault();
-          if (text.trim() && (await save([...m.memories, { id: "", text, shared: false }]))) setText("");
+          if (text.trim())
+            void a.run(async () => {
+              set(await api<FamilyMemorial>(path, { body: { text } }));
+              setText("");
+              return "Saved. She knows it now.";
+            });
         }}
       >
         <Label htmlFor="memory" className="text-xl font-semibold">{IDEAS[m.memories.length % IDEAS.length]}</Label>
         <Textarea id="memory" rows={3} maxLength={600} value={text} onChange={(e) => setText(e.target.value)} className="min-h-28" />
-        <Button size="mid" type="submit" className="justify-self-start" disabled={a.busy || !text.trim() || m.memories.length >= 60}>{a.busy ? "Saving…" : "Add this memory"}</Button>
+        <Button size="mid" type="submit" className="justify-self-start" disabled={a.busy || !text.trim() || full}>{a.busy ? "Saving…" : "Add this memory"}</Button>
+        {full && <p>Her page holds 60 memories. Remove one to make room for another.</p>}
       </form>
-      {a.line}
-      {m.memories.length > 0 && (
+      <div className="mt-2">{a.line}</div>
+      {rows.length > 0 && (
         <ul className="mt-6">
-          {m.memories.map((x) => (
-            <li key={x.id} className="grid grid-cols-[1fr_auto] items-start gap-4 border-t-2 border-border py-5">
-              <div>
-                <p className="text-xl">{x.text}</p>
-                {x.from === "phone" && <p className="mt-1 text-base text-muted-foreground">Told by phone. Please check the words.</p>}
-                {m.featured && (
-                  <div className="mt-3 grid gap-2 text-base">
-                    <label className="flex items-center gap-3">
-                      <Switch checked={x.judges !== false} disabled={a.busy} onCheckedChange={(on) => void change(x.id, { judges: on })} />
-                      Judges with the private link
-                    </label>
-                    <label className="flex items-center gap-3">
-                      <Switch checked={x.shared === true} disabled={a.busy} onCheckedChange={(on) => void change(x.id, { shared: on })} />
-                      Everyone, on the home page
-                    </label>
-                  </div>
-                )}
-              </div>
-              <Button variant="ghost" size="icon-lg" className="size-11 rounded-full" aria-label="Remove this memory" disabled={a.busy} onClick={() => void save(m.memories.filter((y) => y.id !== x.id))}>
-                <Trash2 className="size-5" />
-              </Button>
-            </li>
-          ))}
+          {rows.map(({ x, gone }) =>
+            gone ? (
+              <RemovedMemory key={`gone-${x.id}`} x={x} path={path} onBack={(v) => (set(v), setRemoved(null))} />
+            ) : (
+              <OneMemory
+                key={x.id} x={x} path={path} featured={m.featured} onSaved={set}
+                onRemoved={(v) => {
+                  setRemoved({ x, at: m.memories.findIndex((y) => y.id === x.id) });
+                  set(v);
+                }}
+              />
+            ),
+          )}
         </ul>
       )}
     </Section>
+  );
+}
+
+function RemovedMemory({ x, path, onBack }: { x: Memory; path: string; onBack: (m: FamilyMemorial) => void }) {
+  const a = useAction();
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => button.current?.focus(), []);
+  return (
+    <li className="border-t-2 border-border py-5">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+        <p role="status" className="text-xl text-muted-foreground">Removed. She doesn&apos;t know it anymore.</p>
+        <Button ref={button} size="mid" variant="line" disabled={a.busy} onClick={() => void a.run(async () => onBack(await api<FamilyMemorial>(path, { body: { text: x.text, shared: x.shared, judges: x.judges } })))}>
+          Put it back
+        </Button>
+      </div>
+      {a.line}
+    </li>
+  );
+}
+
+function OneMemory({ x, path, featured, onSaved, onRemoved }: { x: Memory; path: string; featured: boolean; onSaved: (m: FamilyMemorial) => void; onRemoved: (m: FamilyMemorial) => void }) {
+  const a = useAction();
+  const [draft, setDraft] = useState<string | null>(null);
+  const pencil = useRef<HTMLButtonElement>(null);
+  const change = (to: Partial<Memory>, done?: string) => a.run(async () => (onSaved(await api<FamilyMemorial>(`${path}/${x.id}`, { method: "PATCH", body: to })), done));
+  const close = () => {
+    setDraft(null);
+    // The keyboard goes back to where it was before the box opened.
+    requestAnimationFrame(() => pencil.current?.focus());
+  };
+  if (draft !== null)
+    return (
+      <li className="border-t-2 border-border py-5">
+        <form
+          className="grid gap-3"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (draft.trim() && (await change({ text: draft }, "Saved. She knows it now."))) close();
+          }}
+          onKeyDown={(e) => e.key === "Escape" && close()}
+        >
+          <Label htmlFor={`memory-${x.id}`} className="text-lg font-semibold">Change this memory</Label>
+          <Textarea
+            id={`memory-${x.id}`} rows={3} maxLength={600} autoFocus value={draft} className="min-h-28"
+            onChange={(e) => setDraft(e.target.value)}
+            onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
+          />
+          <div className="flex flex-wrap gap-3">
+            <Button size="mid" type="submit" disabled={a.busy || !draft.trim()}>{a.busy ? "Saving…" : "Save"}</Button>
+            <Button size="mid" type="button" variant="line" disabled={a.busy} onClick={close}>Cancel</Button>
+          </div>
+          {a.line}
+        </form>
+      </li>
+    );
+  return (
+    <li className="grid grid-cols-[1fr_auto] items-start gap-4 border-t-2 border-border py-5">
+      <div className="min-w-0">
+        <p className="text-xl break-words">{x.text}</p>
+        {x.from === "phone" && <p className="mt-1 text-base text-muted-foreground">Told by phone. Please check the words.</p>}
+        {featured && (
+          <div className="mt-3 grid gap-2 text-base">
+            <label className="flex items-center gap-3">
+              <Switch checked={x.judges !== false} disabled={a.busy} onCheckedChange={(on) => void change({ judges: on })} />
+              Judges with the private link
+            </label>
+            <label className="flex items-center gap-3">
+              <Switch checked={x.shared === true} disabled={a.busy} onCheckedChange={(on) => void change({ shared: on })} />
+              Everyone, on the home page
+            </label>
+          </div>
+        )}
+        <div className="mt-1 empty:hidden [&_p]:min-h-0">{a.line}</div>
+      </div>
+      <div className="flex">
+        <Button ref={pencil} variant="ghost" size="icon-lg" className="size-11 rounded-full" aria-label={`Change this memory: ${x.text.slice(0, 60)}`} disabled={a.busy} onClick={() => setDraft(x.text)}>
+          <Pencil className="size-5" />
+        </Button>
+        <Button
+          variant="ghost" size="icon-lg" className="size-11 rounded-full" aria-label={`Remove this memory: ${x.text.slice(0, 60)}`} disabled={a.busy}
+          onClick={() => void a.run(async () => onRemoved(await api<FamilyMemorial>(`${path}/${x.id}`, { method: "DELETE" })))}
+        >
+          <Trash2 className="size-5" />
+        </Button>
+      </div>
+    </li>
   );
 }
 

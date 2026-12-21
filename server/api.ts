@@ -4,7 +4,7 @@ import { body, cookie, HttpError, json, limit, raw, type Req, type Res } from ".
 import { live } from "./live";
 import { cleanPhoto, voiceClip } from "./media";
 import { newId, same } from "./crypto";
-import type { Memorial, Memory, Store } from "./store";
+import { MEMORY_LENGTH, MOST_MEMORIES, type Memorial, type Memory, type Store } from "./store";
 import * as twilio from "./twilio";
 import { credsOf, judgeCode, maySpeak, type PhoneLine } from "./voice/line";
 import type { Relation } from "./voice/persona";
@@ -206,14 +206,34 @@ export class Api {
       this.store.delete(m.id);
       return done({ ok: true, twilioLeft: left });
     }
-    if (rest === "memories" && method === "PUT") {
-      const list = (await body(req)).memories;
-      if (!Array.isArray(list)) throw new HttpError(400, "We couldn't read that.");
-      const memories = list.slice(0, 60).map((x): Memory => {
-        const o = (x ?? {}) as Record<string, unknown>;
-        return { id: /^\w{1,20}$/.test(String(o.id)) ? String(o.id) : newId(6), text: text(o.text, 600), shared: o.shared === true, judges: o.judges !== false, from: o.from === "phone" ? "phone" : "page" };
+    // One memory at a time, so an open page never writes over a memory told by phone or by someone else in the family.
+    if (rest === "memories" && method === "POST") {
+      const b = await body(req);
+      const words = text(b.text, MEMORY_LENGTH);
+      if (!words) throw new HttpError(422, "Write the memory first.");
+      this.store.update(m.id, (d) => {
+        if (d.memories.length >= MOST_MEMORIES) throw new HttpError(422, `${MOST_MEMORIES} memories is the most this page can hold. Remove one to make room.`);
+        return { memories: [...d.memories, { id: newId(6), text: words, shared: b.shared === true, judges: b.judges !== false, from: "page" as const }] };
       });
-      this.store.update(m.id, () => ({ memories: memories.filter((x) => x.text) }));
+      return fresh();
+    }
+    const memory = rest.match(/^memories\/(\w{1,20})$/)?.[1];
+    if (memory && (method === "PATCH" || method === "DELETE")) {
+      const b = method === "PATCH" ? await body(req) : {};
+      const words = "text" in b ? text(b.text, MEMORY_LENGTH) : null;
+      if (words === "") throw new HttpError(422, "Write the memory first, or remove it.");
+      this.store.update(m.id, (d) => {
+        if (!d.memories.some((x) => x.id === memory)) throw new HttpError(404, "This memory was already removed.");
+        if (method === "DELETE") return { memories: d.memories.filter((x) => x.id !== memory) };
+        const change = (x: Memory): Memory => ({
+          ...x,
+          // Once the family has read and saved the words, it no longer matters that a phone heard them.
+          ...(words ? { text: words, from: "page" as const } : {}),
+          ...(typeof b.shared === "boolean" ? { shared: b.shared } : {}),
+          ...(typeof b.judges === "boolean" ? { judges: b.judges } : {}),
+        });
+        return { memories: d.memories.map((x) => (x.id === memory ? change(x) : x)) };
+      });
       return fresh();
     }
     if (rest === "judges" && (method === "POST" || method === "DELETE")) {

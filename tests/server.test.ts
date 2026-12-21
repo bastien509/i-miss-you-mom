@@ -175,6 +175,35 @@ describe("the family page", () => {
     expect(r.status).toBe(201);
     expect(r.headers.get("set-cookie")).toMatch(/HttpOnly; SameSite=Strict/);
   });
+  it("lets the family add, change and remove one memory at any time, and leaves the others alone", async () => {
+    const m = make({ memories: [{ id: "1", text: "SECRET SOUP", shared: false, judges: false, from: "page" }, { id: "p9", text: "She sank while she cooked.", shared: false, from: "phone" }] });
+    const path = `/api/m/${m.id}/memories`;
+    const added = await (await call(path, { cookie: m.cookie, body: { text: "  She hated   Mondays. " } })).json();
+    expect(added.memories.at(-1)).toMatchObject({ text: "She hated Mondays.", shared: false, judges: true, from: "page" });
+    await call(`${path}/p9`, { method: "PATCH", cookie: m.cookie, body: { text: "She sang while she cooked." } });
+    await call(`${path}/1`, { method: "PATCH", cookie: m.cookie, body: { shared: true } });
+    expect(store.get(m.id)!.memories.slice(0, 2)).toEqual([
+      { id: "1", text: "SECRET SOUP", shared: true, judges: false, from: "page" },
+      { id: "p9", text: "She sang while she cooked.", shared: false, from: "page" },
+    ]);
+    expect((await call(`${path}/1`, { method: "DELETE", cookie: m.cookie })).status).toBe(200);
+    expect(store.get(m.id)!.memories.map((x) => x.text)).toEqual(["She sang while she cooked.", "She hated Mondays."]);
+    expect((await call(`${path}/1`, { method: "PATCH", cookie: m.cookie, body: { text: "Back?" } })).status).toBe(404);
+    expect((await call(`${path}/p9`, { method: "PATCH", cookie: m.cookie, body: { text: "  " } })).status).toBe(422);
+    expect((await call(path, { cookie: m.cookie, body: { text: "" } })).status).toBe(422);
+  });
+  it("never drops an old memory to make room for a new one", async () => {
+    const m = make({ memories: Array.from({ length: 60 }, (_, i) => ({ id: `n${i}`, text: `Memory ${i}`, shared: false, from: "page" })) });
+    const full = await call(`/api/m/${m.id}/memories`, { cookie: m.cookie, body: { text: "One more." } });
+    expect(full.status).toBe(422);
+    expect((await full.json()).error).toContain("60 memories");
+    await hook(`/voice/${m.id}/incoming`, { CallSid: "CAfull", From: "+15551230000" });
+    await hook(`/voice/${m.id}/key`, { CallSid: "CAfull", Digits: "*" });
+    await hook(`/voice/${m.id}/after`, { CallSid: "CAfull" });
+    await hook(`/voice/${m.id}/words`, { CallSid: "CAfull", TranscriptionEvent: "transcription-content", Final: "true", SequenceId: "3", TranscriptionData: '{"transcript":"One more."}' });
+    expect((await hook(`/voice/${m.id}/told`, { CallSid: "CAfull", Digits: "#" })).text).toContain("full");
+    expect(store.get(m.id)!.memories.map((x) => x.text)).toEqual(Array.from({ length: 60 }, (_, i) => `Memory ${i}`));
+  });
   it("is closed to everyone without the private link", async () => {
     const m = make();
     for (const p of ["", "/token", "/photos/abc"]) expect((await call(`/api/m/${m.id}${p}`)).status).toBe(403);
@@ -193,7 +222,8 @@ describe("the family page", () => {
     expect(t).toContain("SHARED SONG");
     for (const secret of ["familypic", "SECRET SOUP", "Kiki", "+15551230000", TOKEN, "shh"]) expect(t).not.toContain(secret);
     expect((await call(`/api/m/${m.id}`, { method: "DELETE" })).status).toBe(403);
-    expect((await call(`/api/m/${m.id}/memories`, { method: "PUT", body: { memories: [] } })).status).toBe(403);
+    expect((await call(`/api/m/${m.id}/memories`, { body: { text: "Not hers." } })).status).toBe(403);
+    for (const method of ["PATCH", "DELETE"]) expect((await call(`/api/m/${m.id}/memories/1`, { method, body: { text: "Not hers." } })).status).toBe(403);
     expect(t).not.toContain(link.number);
     for (const p of ["token", "phone/code", "phone/check", "ring"]) expect((await call(`/api/m/${m.id}/${p}`, { body: {} })).status).toBe(403);
     config.featured = "";
@@ -211,7 +241,8 @@ describe("the family page", () => {
     for (const secret of ["ONLY FAMILY", "Kiki", "+15551230000", judgeKey, TOKEN]) expect(seen).not.toContain(secret);
     // Guests see none of it, and a judge can't change anything.
     expect(await (await call(`/api/m/${m.id}`)).text()).not.toContain("FOR JUDGES");
-    expect((await call(`/api/m/${m.id}/memories?as=judge`, { method: "PUT", cookie, body: { memories: [] } })).status).toBe(403);
+    expect((await call(`/api/m/${m.id}/memories?as=judge`, { cookie, body: { text: "Not hers." } })).status).toBe(403);
+    expect((await call(`/api/m/${m.id}/memories/1?as=judge`, { method: "PATCH", cookie, body: { text: "Not hers." } })).status).toBe(403);
     expect((await call(`/api/m/${m.id}?as=judge`, { method: "DELETE", cookie })).status).toBe(403);
     // The page vouches for a judge's browser call: no opening message, and her child's name is never used.
     const { pass } = (await (await call(`/api/m/${m.id}/token?as=judge`, { method: "POST", cookie })).json()) as { pass: string };
