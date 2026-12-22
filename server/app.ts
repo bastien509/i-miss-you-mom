@@ -24,6 +24,8 @@ export function createApp(o: { store?: Store; brain?: Brain; speak?: Speak } = {
     }
   };
   const clock = setInterval(() => void planned(), 20_000).unref();
+  // Judges' calls are remembered for a week, then forgotten.
+  const forget = setInterval(() => void line.memory.forgetJudges().catch(() => {}), 3_600_000).unref();
 
   return {
     store, line, planned,
@@ -47,6 +49,7 @@ export function createApp(o: { store?: Store; brain?: Brain; speak?: Speak } = {
     },
     close() {
       clearInterval(clock);
+      clearInterval(forget);
       line.close();
       store.close();
     },

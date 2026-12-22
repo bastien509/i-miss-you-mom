@@ -1,0 +1,136 @@
+/**
+ * Twilio's Conversations suite, used so she remembers what each caller told her:
+ * Conversation Orchestrator holds the caller's side of a call, Conversation Intelligence picks the facts with our own
+ * language operator, and Conversation Memory keeps them on the caller's profile and recalls them on the next call.
+ * Nothing is captured by Twilio on its own: we send only what the caller said, and only when the family allows it.
+ */
+import type { Creds } from "./twilio";
+import { TwilioError } from "./twilio";
+import { FACTS_SCHEMA, PICK_FACTS } from "./voice/remember";
+
+export interface MemorySetup {
+  storeId: string;
+  configurationId: string;
+  operatorId: string;
+  intelligenceId: string;
+  ruleId: string;
+}
+
+const MEMORY = "https://memory.twilio.com/v1";
+const CONVERSATIONS = "https://conversations.twilio.com/v2";
+const INTELLIGENCE = "https://intelligence.twilio.com/v3";
+/** Twilio's "Predictive and Generative AI/ML Features Addendum" isn't accepted on the account yet. */
+export const TERMS_NOT_ACCEPTED = 20003;
+
+async function call<T>(c: Creds, method: "GET" | "POST" | "PATCH" | "DELETE", url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: { authorization: `Basic ${Buffer.from(`${c.sid}:${c.token}`).toString("base64")}`, ...(body ? { "content-type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (res.status === 204) return undefined as T;
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) throw new TwilioError(String(json.message ?? `Twilio answered ${res.status}`), Number(json.code ?? 0), res.status);
+  return json as T;
+}
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until<T>(get: () => Promise<T | undefined>, ms = 30_000, step = 1500): Promise<T> {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(step)) {
+    const v = await get();
+    if (v) return v;
+  }
+  throw new Error("Twilio took too long to set this up. Please try again.");
+}
+
+/** Creates, once, everything her memory needs in the family's own Twilio account. */
+export async function setupMemory(c: Creds, id: string): Promise<MemorySetup> {
+  const name = `mom-${id}`.slice(0, 32);
+  // The store is made in the background: it is found by its name once it exists.
+  await call(c, "POST", `${MEMORY}/ControlPlane/Stores`, { displayName: name, description: "What callers told her, kept only when the family allows it." });
+  const storeId = await until(async () => (await call<{ stores?: { id: string; displayName: string }[] }>(c, "GET", `${MEMORY}/ControlPlane/Stores`)).stores?.find((s) => s.displayName === name)?.id);
+  const operator = await call<{ id: string }>(c, "POST", `${INTELLIGENCE}/ControlPlane/Operators`, {
+    displayName: "Everyday facts a mother would ask about", description: "Picks safe, everyday facts from the caller's side of a call.",
+    prompt: PICK_FACTS, outputFormat: "JSON", outputSchema: FACTS_SCHEMA,
+  });
+  const intelligence = await call<{ id: string; rules: { id: string }[] }>(c, "POST", `${INTELLIGENCE}/ControlPlane/Configurations`, {
+    displayName: name, description: "Runs once, when the call is over.",
+    rules: [{ operators: [{ id: operator.id }], triggers: [{ on: "CONVERSATION_END" }] }],
+  });
+  const made = await call<{ related?: { configurationId?: string } }>(c, "POST", `${CONVERSATIONS}/ControlPlane/Configurations`, {
+    displayName: name, description: "The caller's side of a call, sent by the app after the call.",
+    conversationGroupingType: "GROUP_BY_PARTICIPANT_ADDRESSES_AND_CHANNEL_TYPE", memoryStoreId: storeId,
+    memoryExtractionEnabled: false, intelligenceConfigurationIds: [intelligence.id],
+  });
+  const configurationId = made.related?.configurationId;
+  if (!configurationId) throw new Error("Twilio didn't return the conversation configuration.");
+  return { storeId, configurationId, operatorId: operator.id, intelligenceId: intelligence.id, ruleId: intelligence.rules[0].id };
+}
+
+/** Removes everything setupMemory made, including every profile and what it holds. */
+export async function removeMemory(c: Creds, s: MemorySetup) {
+  const quiet = (p: Promise<unknown>) => p.catch((e) => (e instanceof TwilioError && e.status === 404 ? null : Promise.reject(e)));
+  await quiet(call(c, "DELETE", `${CONVERSATIONS}/ControlPlane/Configurations/${s.configurationId}`));
+  await quiet(call(c, "DELETE", `${INTELLIGENCE}/ControlPlane/Configurations/${s.intelligenceId}`));
+  await quiet(call(c, "DELETE", `${INTELLIGENCE}/ControlPlane/Operators/${s.operatorId}`));
+  await quiet(call(c, "DELETE", `${MEMORY}/ControlPlane/Stores/${s.storeId}`));
+}
+
+/** The caller's profile, found or made from their phone number. */
+export async function profileFor(c: Creds, s: MemorySetup, phone: string, make: boolean): Promise<string | null> {
+  const found = await call<{ profiles?: string[] }>(c, "POST", `${MEMORY}/Stores/${s.storeId}/Profiles/Lookup`, { idType: "phone", value: phone }).catch((e) =>
+    e instanceof TwilioError && e.status === 404 ? { profiles: [] } : Promise.reject(e),
+  );
+  if (found.profiles?.[0] || !make) return found.profiles?.[0] ?? null;
+  return (await call<{ id: string }>(c, "POST", `${MEMORY}/Stores/${s.storeId}/Profiles`, { traits: { Contact: { phone } } })).id;
+}
+
+export interface Remembered {
+  id: string;
+  content: string;
+  occurredAt: string;
+}
+/** What she remembers about this caller, newest first. */
+export async function recall(c: Creds, s: MemorySetup, profileId: string, limit = 10): Promise<Remembered[]> {
+  const r = await call<{ observations?: Remembered[] }>(c, "POST", `${MEMORY}/Stores/${s.storeId}/Profiles/${profileId}/Recall`, { observationsLimit: limit, summariesLimit: 0 });
+  return (r.observations ?? []).map((o) => ({ id: o.id, content: o.content, occurredAt: o.occurredAt }));
+}
+export const forgetOne = (c: Creds, s: MemorySetup, profileId: string, observationId: string) =>
+  call(c, "DELETE", `${MEMORY}/Stores/${s.storeId}/Profiles/${profileId}/Observations/${observationId}`);
+export const forgetProfile = (c: Creds, s: MemorySetup, profileId: string) => call(c, "DELETE", `${MEMORY}/Stores/${s.storeId}/Profiles/${profileId}`);
+
+/**
+ * After a call: the caller's lines go to Orchestrator, Intelligence runs our operator on them, and the facts it picks come back.
+ * Nothing is written to Memory here: the app checks the facts first.
+ */
+export async function pickFacts(c: Creds, s: MemorySetup, o: { caller: string; her: string; lines: string[] }): Promise<{ conversationId: string; facts: unknown }> {
+  const conv = await call<{ id: string }>(c, "POST", `${CONVERSATIONS}/Conversations`, {
+    configurationId: s.configurationId,
+    participants: [
+      { type: "CUSTOMER", addresses: [{ channel: "VOICE", address: o.caller }] },
+      { type: "AI_AGENT", addresses: [{ channel: "VOICE", address: o.her }] },
+    ],
+  });
+  for (const text of o.lines)
+    await call(c, "POST", `${CONVERSATIONS}/Conversations/${conv.id}/Communications`, {
+      author: { address: o.caller, channel: "VOICE" }, recipients: [{ address: o.her, channel: "VOICE" }], content: { type: "TEXT", text },
+    });
+  await call(c, "PATCH", `${CONVERSATIONS}/Conversations/${conv.id}`, { status: "CLOSED" });
+  // The rule runs when the conversation ends. Asking for it once more makes sure it runs for one made by the app.
+  await call(c, "POST", `${INTELLIGENCE}/RuleExecutions`, { intelligenceConfigurationId: s.intelligenceId, ruleId: s.ruleId, conversationId: conv.id }).catch(() => null);
+  const result = await until(async () => {
+    const r = await call<{ items?: { operator?: { id: string }; result?: unknown }[] }>(c, "GET", `${INTELLIGENCE}/OperatorResults?conversationId=${encodeURIComponent(conv.id)}`);
+    return r.items?.find((x) => x.operator?.id === s.operatorId);
+  }, 90_000, 3000);
+  const facts = (result.result as { facts?: unknown } | undefined)?.facts;
+  return { conversationId: conv.id, facts };
+}
+
+/** Keeps checked facts on the caller's profile. */
+export async function keep(c: Creds, s: MemorySetup, profileId: string, facts: string[], conversationId: string) {
+  if (!facts.length) return;
+  const at = new Date().toISOString();
+  await call(c, "POST", `${MEMORY}/Stores/${s.storeId}/Profiles/${profileId}/Observations`, {
+    observations: facts.map((content) => ({ content, occurredAt: at, source: "i-miss-you-mom", conversationIds: [conversationId] })),
+  });
+}

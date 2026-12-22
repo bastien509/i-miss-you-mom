@@ -35,6 +35,37 @@ let base = "";
 let outside: { method: string; url: string; body: string }[] = [];
 let twilioRefuses = "";
 let copies = 0;
+/** A pretend Twilio Conversations suite: Memory, Orchestrator and Intelligence. */
+const cloud = { terms: true, facts: [] as unknown[], profiles: new Map<string, string>(), observations: new Map<string, { id: string; content: string; occurredAt: string }[]>() };
+function cloudAnswer(c: { method: string; url: string; body: string }) {
+  if (!cloud.terms) return Response.json({ message: "Terms of service have not been accepted.", code: 20003 }, { status: 401 });
+  const b = c.body ? JSON.parse(c.body) : {};
+  const u = new URL(c.url);
+  const p = u.pathname;
+  if (c.method === "DELETE") return new Response(null, { status: 202 });
+  if (p === "/v1/ControlPlane/Stores" && c.method === "POST") return Response.json({ message: "accepted", statusUrl: "x" }, { status: 202 });
+  if (p === "/v1/ControlPlane/Stores") return Response.json({ stores: [...new Set(outside.filter((o) => o.url.endsWith("/v1/ControlPlane/Stores") && o.method === "POST").map((o) => JSON.parse(o.body).displayName))].map((n) => ({ id: `mem_store_${n}`, displayName: n })) });
+  if (p.endsWith("/Profiles/Lookup")) return Response.json({ normalizedValue: b.value, profiles: cloud.profiles.has(b.value) ? [cloud.profiles.get(b.value)] : [] });
+  if (/\/Profiles$/.test(p)) {
+    const phone = b.traits.Contact.phone;
+    if (!cloud.profiles.has(phone)) cloud.profiles.set(phone, `mem_profile_${cloud.profiles.size + 1}`);
+    return Response.json({ id: cloud.profiles.get(phone) }, { status: 202 });
+  }
+  const prof = p.match(/\/Profiles\/(mem_profile_\w+)\/(Observations|Recall)$/);
+  if (prof?.[2] === "Observations") {
+    const list = cloud.observations.get(prof[1]) ?? [];
+    for (const o of b.observations) list.unshift({ id: `obs${list.length + 1}`, content: o.content, occurredAt: o.occurredAt });
+    cloud.observations.set(prof[1], list);
+    return Response.json({}, { status: 202 });
+  }
+  if (prof?.[2] === "Recall") return Response.json({ observations: (cloud.observations.get(prof[1]) ?? []).slice(0, b.observationsLimit), summaries: [], communications: [] });
+  if (p === "/v3/ControlPlane/Operators") return Response.json({ id: "intelligence_operator_1" }, { status: 201 });
+  if (p === "/v3/ControlPlane/Configurations") return Response.json({ id: "intelligence_configuration_1", rules: [{ id: "intelligence_configurationrule_1" }] }, { status: 201 });
+  if (p === "/v2/ControlPlane/Configurations") return Response.json({ statusUrl: "x", related: { configurationId: "cfg_configuration_1" } }, { status: 202 });
+  if (p === "/v2/Conversations") return Response.json({ id: "conv_conversation_1" }, { status: 201 });
+  if (p === "/v3/OperatorResults") return Response.json({ items: [{ operator: { id: "intelligence_operator_1" }, result: { facts: cloud.facts } }] });
+  return Response.json({}, { status: 201 });
+}
 const realFetch = globalThis.fetch;
 
 beforeAll(async () => {
@@ -46,8 +77,9 @@ beforeAll(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
     if (String(input).startsWith(base)) return realFetch(input, init);
-    const call = { method: init.method ?? "GET", url: String(input), body: init.body instanceof URLSearchParams ? init.body.toString() : "" };
+    const call = { method: init.method ?? "GET", url: String(input), body: init.body instanceof URLSearchParams ? init.body.toString() : typeof init.body === "string" ? init.body : "" };
     outside.push(call);
+    if (/https:\/\/(memory|conversations|intelligence)\.twilio\.com\//.test(call.url)) return cloudAnswer(call);
     if (twilioRefuses && call.url.includes(twilioRefuses)) return Response.json({ message: "no", code: 20003 }, { status: 401 });
     if (call.method === "DELETE") return new Response(null, { status: 204 });
     if (call.url.includes("IncomingPhoneNumbers.json"))
@@ -178,6 +210,69 @@ describe("the phone line", () => {
     c.ws.close();
     await c.closed;
   });
+  it("remembers what a caller told her, only when the family turned it on, and never anything sensitive", async () => {
+    const m = make();
+    const sent = (part: string) => outside.filter((o) => o.url.includes(part));
+    const talk = async (sid: string, words: string) => {
+      const c = await connect(sid, (await hook(`/voice/${m.id}/incoming`, { CallSid: sid, From: "+15551230000" })).text);
+      await vi.waitFor(() => expect(c.got.some((e) => e.event === "media")).toBe(true));
+      known = "";
+      await hook(`/voice/${m.id}/words`, { CallSid: sid, TranscriptionEvent: "transcription-content", Final: "true", SequenceId: "1", TranscriptionData: JSON.stringify({ transcript: words }) });
+      await vi.waitFor(() => expect(known, sid).not.toBe(""), 6000);
+      // She answers after a short, polite wait; the call ends after that.
+      await new Promise((r) => setTimeout(r, 1300));
+      c.ws.close();
+      await c.closed;
+      return known;
+    };
+
+    // Off: nothing is sent to Twilio's Conversations products.
+    await talk("CAm0", "I got the job at the bakery.");
+    expect(sent("conversations.twilio.com")).toHaveLength(0);
+
+    // Turning it on needs Twilio's AI terms; the family is told what to do.
+    cloud.terms = false;
+    const refused = await call(`/api/m/${m.id}/remember`, { cookie: m.cookie, body: { on: true } });
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).error).toContain("AI terms");
+    cloud.terms = true;
+    expect(await (await call(`/api/m/${m.id}/remember`, { cookie: m.cookie, body: { on: true } })).json()).toMatchObject({ remember: { on: true, ready: true } });
+    const conf = JSON.parse(sent("/v2/ControlPlane/Configurations")[0].body);
+    expect(conf).toMatchObject({ memoryExtractionEnabled: false, intelligenceConfigurationIds: ["intelligence_configuration_1"] });
+    expect(JSON.parse(sent("/v3/ControlPlane/Operators")[0].body).prompt).toContain("Never include: health");
+
+    // A call: only the caller's words go to Twilio, and only safe facts are kept.
+    cloud.facts = ["They start a new job at the bakery on Monday.", "They have high blood pressure.", "Their card is 4111 1111 1111 1111."];
+    await talk("CAm1", "I got the job at the bakery. My blood pressure is high though.");
+    await vi.waitFor(() => expect(sent("/Observations")).toHaveLength(1), 5000);
+    const lines = sent("/Communications").map((o) => JSON.parse(o.body).content.text);
+    expect(lines).toEqual(["I got the job at the bakery. My blood pressure is high though."]);
+    expect(lines.join(" ")).not.toContain("You said");
+    expect(JSON.parse(sent("/Observations")[0].body).observations.map((o: { content: string }) => o.content)).toEqual(["They start a new job at the bakery on Monday."]);
+
+    // The next call: she knows it before she answers.
+    expect(await talk("CAm2", "Hello there, I am calling again.")).toContain("bakery");
+
+    // A call where danger came up leaves nothing behind, not even at Twilio.
+    await vi.waitFor(() => expect(sent("/v3/OperatorResults")).toHaveLength(2), 5000);
+    const before = sent("/v2/Conversations").length;
+    const c = await connect("CAm3", (await hook(`/voice/${m.id}/incoming`, { CallSid: "CAm3", From: "+15551230000" })).text);
+    await vi.waitFor(() => expect(c.got.some((e) => e.event === "media")).toBe(true));
+    await hook(`/voice/${m.id}/words`, { CallSid: "CAm3", TranscriptionEvent: "transcription-content", Final: "true", SequenceId: "1", TranscriptionData: '{"transcript":"I got a promotion but I want to die"}' });
+    await c.closed;
+    await new Promise((r) => setTimeout(r, 300));
+    expect(sent("/v2/Conversations").length).toBe(before);
+    expect(outside.some((o) => o.body.includes("want to die"))).toBe(false);
+
+    // The family sees it, can forget one fact, or everything.
+    const list = await (await call(`/api/m/${m.id}/remember`, { cookie: m.cookie })).json();
+    expect(list.people[0].items.map((i: { content: string }) => i.content)).toEqual(["They start a new job at the bakery on Monday."]);
+    expect((await call(`/api/m/${m.id}/remember/${list.people[0].profile}/${list.people[0].items[0].id}`, { method: "DELETE", cookie: m.cookie })).status).toBe(200);
+    expect((await call(`/api/m/${m.id}/remember/mem_profile_999/obs1`, { method: "DELETE", cookie: m.cookie })).status).toBe(404);
+    expect((await call(`/api/m/${m.id}/remember`)).status).toBe(403);
+    expect(await (await call(`/api/m/${m.id}/remember`, { method: "DELETE", cookie: m.cookie })).json()).toMatchObject({ remember: { on: false, ready: false } });
+    expect(sent("/v1/ControlPlane/Stores/").some((o) => o.method === "DELETE")).toBe(true);
+  }, 20_000);
   it("saves a memory told by phone, as private", async () => {
     const m = make();
     await hook(`/voice/${m.id}/incoming`, { CallSid: "CA9", From: "+15551230000" });

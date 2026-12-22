@@ -5,6 +5,7 @@ import { live } from "./live";
 import { cleanPhoto, voiceClip } from "./media";
 import { newId, same } from "./crypto";
 import { MEMORY_LENGTH, MOST_MEMORIES, type Memorial, type Memory, type Store } from "./store";
+import * as mind from "./conversations";
 import * as twilio from "./twilio";
 import { credsOf, judgeCode, maySpeak, type PhoneLine } from "./voice/line";
 import type { Relation } from "./voice/persona";
@@ -50,7 +51,7 @@ export class Api {
   }
   private full(m: Memorial) {
     return {
-      ...this.open(m), ...this.reach(m), owner: true, calledYou: m.calledYou, goodbye: m.goodbye, photos: m.photos, memories: m.memories, hasVoice: Boolean(m.voiceId), spareVoice: m.spare?.is ?? null, mostMemories: MOST_MEMORIES,
+      ...this.open(m), ...this.reach(m), owner: true, calledYou: m.calledYou, goodbye: m.goodbye, photos: m.photos, memories: m.memories, hasVoice: Boolean(m.voiceId), spareVoice: m.spare?.is ?? null, remember: { on: m.remember.on, ready: Boolean(m.remember.setup) }, mostMemories: MOST_MEMORIES,
       phones: m.phones, judgeKey: m.judgeKey, twilio: credsOf(m) ? { sid: m.twilio?.sid ?? null, number: credsOf(m)!.number } : null,
     };
   }
@@ -186,6 +187,13 @@ export class Api {
     throw new HttpError(404, "Not found.");
   }
 
+  /** Deletes everything she remembers from calls, in the family's Twilio account, and turns remembering off. */
+  private async forgetAll(m: Memorial) {
+    const c = credsOf(m);
+    if (m.remember.setup && c) await mind.removeMemory(c, m.remember.setup);
+    if (m.remember.setup || m.remember.on) this.store.update(m.id, () => ({ remember: { on: false, setup: null, judges: [] } }));
+  }
+
   /** What the family listens to on the page. Made again when her voice or her words change. */
   private forgetHello(id: string) {
     for (const name of ["hello.mp3", "now.mp3", "spare.mp3"]) this.store.deleteFile(id, name);
@@ -207,6 +215,7 @@ export class Api {
     }
     if (rest === "" && method === "DELETE") {
       // The voice goes first. If that fails we say so, rather than claim it is gone.
+      await this.forgetAll(m).catch(() => Promise.reject(new HttpError(502, "We couldn't delete what she remembers from calls just now, so nothing was removed. Please try again in a minute.")));
       for (const voice of [m.spare?.voiceId, m.voiceId]) if (voice) await deleteVoice(voice).catch(() => Promise.reject(new HttpError(502, "We couldn't delete her voice copy just now, so nothing was removed. Please try again in a minute.")));
       const left = await this.disconnect(m);
       this.store.delete(m.id);
@@ -290,6 +299,52 @@ export class Api {
       this.forgetHello(m.id);
       return fresh();
     }
+    if (rest === "remember" && method === "POST") {
+      const on = (await body(req)).on === true;
+      const c = credsOf(m);
+      if (on && !c) throw new HttpError(422, "Connect her number first. What she remembers is kept in your own Twilio account.");
+      let setup = m.remember.setup;
+      if (on && !setup && c) {
+        limit(req, "remember", 6, 3_600_000);
+        try {
+          setup = await mind.setupMemory(c, m.id);
+        } catch (e) {
+          if (e instanceof twilio.TwilioError && e.code === mind.TERMS_NOT_ACCEPTED)
+            throw new HttpError(409, "Twilio needs your OK first. In the Twilio Console, accept the AI terms (the Predictive and Generative AI/ML Features Addendum), then turn this on again.");
+          console.error("[remember] setup", e instanceof Error ? e.message.slice(0, 200) : "failed");
+          throw new HttpError(502, "Twilio couldn't set this up just now. Please try again in a minute.");
+        }
+      }
+      this.store.update(m.id, (d) => ({ remember: { ...d.remember, on, setup } }));
+      return fresh();
+    }
+    if (rest === "remember" && method === "GET") {
+      const c = credsOf(m);
+      const s = m.remember.setup;
+      if (!c || !s) return done({ people: [] });
+      const people = await Promise.all(
+        m.phones.map(async (phone) => {
+          const profile = await mind.profileFor(c, s, phone, false);
+          return { phone, profile, items: profile ? await mind.recall(c, s, profile, 50) : [] };
+        }),
+      ).catch(() => Promise.reject(new HttpError(502, "We couldn't reach her memory at Twilio just now. Please try again.")));
+      return done({ people, judges: m.remember.judges.length });
+    }
+    const forget = rest.match(/^remember\/(mem_profile_\w+)\/(\w+)$/);
+    if (forget && method === "DELETE") {
+      const c = credsOf(m);
+      const s = m.remember.setup;
+      if (!c || !s) throw new HttpError(404, "Nothing is remembered from calls.");
+      // Only a profile of one of the family's own phones can be changed here.
+      const mine = await Promise.all(m.phones.map((p) => mind.profileFor(c, s, p, false)));
+      if (!mine.includes(forget[1])) throw new HttpError(404, "This was already forgotten.");
+      await mind.forgetOne(c, s, forget[1], forget[2]);
+      return done({ ok: true });
+    }
+    if (rest === "remember" && method === "DELETE") {
+      await this.forgetAll(m).catch(() => Promise.reject(new HttpError(502, "We couldn't reach her memory at Twilio just now. Please try again.")));
+      return fresh();
+    }
     if (rest === "voice/swap" && method === "POST") {
       if (!m.voiceId || !m.spare) throw new HttpError(404, "There is no second copy to use.");
       const { voiceId } = m.spare;
@@ -336,6 +391,8 @@ export class Api {
       return fresh();
     }
     if (rest === "twilio" && method === "DELETE") {
+      // What she remembers lives in this Twilio account, so it leaves with it.
+      await this.forgetAll(m).catch(() => Promise.reject(new HttpError(502, "We couldn't delete what she remembers from calls just now. Please try again in a minute.")));
       const left = await this.disconnect(m);
       this.store.update(m.id, () => ({ twilio: null }));
       return done({ ...this.full(this.store.get(m.id)!), twilioLeft: left });

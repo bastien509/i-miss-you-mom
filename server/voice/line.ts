@@ -10,6 +10,7 @@ import { MEMORY_LENGTH, MOST_MEMORIES, type Memorial, type Outcome, type Planned
 import { fromTwilio, hangup, placeCall, say, twiml, xml, type Creds } from "../twilio";
 import type { Brain, Turn } from "./brain";
 import { MomCall } from "./call";
+import { Remembering } from "./remembering";
 import { about, DISCLOSURE_OUT, opening, type Relation } from "./persona";
 
 interface Ticket {
@@ -28,6 +29,12 @@ interface Line {
   memory: string[] | null;
   lastSequence: number;
   touched: number;
+  /** The caller's phone, kept only while the call lasts, so she can remember what they told her. */
+  phone: string | null;
+  /** Danger came up on this line: nothing from it is ever remembered. */
+  helped: boolean;
+  /** What this caller told her on earlier calls. */
+  known: string[];
 }
 /** The lifeline's ten-digit number, which reaches the same counselors as 988. */
 const LIFELINE = "+18002738255";
@@ -50,7 +57,10 @@ export class PhoneLine {
     for (const [sid, l] of this.lines) if (!l.call && Date.now() - l.touched > 900_000) this.lines.delete(sid);
   }, 60_000).unref();
 
-  constructor(private store: Store, private brain: Brain, private speak: typeof elevenSpeak = elevenSpeak) {}
+  readonly memory: Remembering;
+  constructor(private store: Store, private brain: Brain, private speak: typeof elevenSpeak = elevenSpeak) {
+    this.memory = new Remembering(store, credsOf);
+  }
 
   /** First words being made ahead of time, by voice and text. */
   private ready = new Map<string, Promise<Buffer | null>>();
@@ -125,7 +135,7 @@ export class PhoneLine {
     const pass = browser && p.pass ? this.store.vault.verify<{ m: string; as: Relation }>("caller", p.pass) : null;
     const relation = browser ? (pass?.m === m.id ? pass.as : null) : relationOf(m, from);
     if (!relation) return browser ? twiml(hangup) : this.door(m);
-    return this.open(m, p.CallSid, { memorial: m.id, caller: visitor && this.store.callerCode(m.id, visitor), relation, room }, null);
+    return this.open(m, p.CallSid, { memorial: m.id, caller: visitor && this.store.callerCode(m.id, visitor), relation, room }, null, browser ? null : from);
   }
 
   private outgoing(m: Memorial, p: Record<string, string>) {
@@ -138,7 +148,7 @@ export class PhoneLine {
     const relation = relationOf(m, to);
     // Her page may have been closed to this phone since the call was planned.
     if (!relation) return twiml(hangup);
-    return this.open(m, p.CallSid, { memorial: m.id, caller: this.store.callerCode(m.id, to), relation, room: null }, DISCLOSURE_OUT);
+    return this.open(m, p.CallSid, { memorial: m.id, caller: this.store.callerCode(m.id, to), relation, room: null }, DISCLOSURE_OUT, to);
   }
 
   /**
@@ -152,13 +162,16 @@ export class PhoneLine {
       hangup,
     );
   }
-  private open(m: Memorial, sid: string, t: Ticket, before: string | null) {
+  private open(m: Memorial, sid: string, t: Ticket, before: string | null, phone: string | null = null) {
     if (!m.voiceId) return twiml(say("This line isn't ready yet. Please try again later."), hangup);
     if (this.active >= config.maxConcurrent) return twiml(say("The line is busy right now. Please try again in a few minutes."), hangup);
     if (this.store.minutesToday() >= config.maxTotalMinutes) return twiml(say("This line is resting for today. Please call again tomorrow."), hangup);
     if (t.caller && this.store.minutesToday(t.caller) >= config.maxCallerMinutes)
       return twiml(say("You've talked for a while today, and that is enough for one day. The line opens again tomorrow. If today is hard, please call someone who loves you."), hangup);
-    this.lines.set(sid, { call: null, ticket: t, outcome: null, history: [], memory: null, lastSequence: -1, touched: Date.now() });
+    const line: Line = { call: null, ticket: t, outcome: null, history: [], memory: null, lastSequence: -1, touched: Date.now(), phone, helped: false, known: [] };
+    this.lines.set(sid, line);
+    // Asked while the phone rings, so it is there before her first answer.
+    if (phone && this.memory.ready(m)) void this.memory.before(m, phone).then((k) => void (line.known = k)).catch((e) => console.error("[remember] recall", e instanceof Error ? e.message.slice(0, 160) : "failed"));
     this.prepare(m, t.relation);
     return twiml(
       before ? `<Gather input="dtmf" numDigits="1" finishOnKey="" timeout="1" action="${xml(this.url(m.id, "key"))}">${say(before)}</Gather>` : "",
@@ -178,7 +191,7 @@ export class PhoneLine {
     if (!line) {
       const code = judgeCode(this.store.vault, m);
       if (!code || p.Digits !== code) return twiml(say("That code isn't right. Please check it and call again. Goodbye."), hangup);
-      return this.open(m, p.CallSid, { memorial: m.id, caller: /^\+\d{8,}$/.test(p.From ?? "") ? this.store.callerCode(m.id, p.From) : null, relation: "judge", room: null }, null);
+      return this.open(m, p.CallSid, { memorial: m.id, caller: /^\+\d{8,}$/.test(p.From ?? "") ? this.store.callerCode(m.id, p.From) : null, relation: "judge", room: null }, null, /^\+\d{8,}$/.test(p.From ?? "") ? p.From : null);
     }
     if (p.Digits === "9" && p.Direction?.startsWith("outbound")) {
       this.store.unplan(m.id, p.To ?? "");
@@ -293,9 +306,10 @@ export class PhoneLine {
           publish: (p) => live.publish(t.room, p),
           finish: (o) => {
             if (line) line.outcome = o;
+            if (line && o === "help") line.helped = true;
             ws.close();
           },
-          about: () => about(this.store.get(m.id) ?? m, t.relation),
+          about: () => about(this.store.get(m.id) ?? m, t.relation, line?.known ?? []),
           opening: t.back ? "I'm here. Take your time." : opening(m, t.relation),
           goodbye,
           maxMs: config.maxCallMinutes * 60_000,
@@ -334,6 +348,10 @@ export class PhoneLine {
         line.call = null;
         line.touched = Date.now();
         this.store.logCall(m.id, t.caller, c.startedAt, line.outcome);
+        if (line.outcome === "help") line.helped = true;
+        const now = this.store.get(m.id);
+        if (now && line.phone && line.outcome !== "help")
+          this.memory.afterQuietly(now, { phone: line.phone, relation: t.relation, turns: c.history, helped: line.helped });
       });
     });
   }

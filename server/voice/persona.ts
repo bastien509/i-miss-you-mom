@@ -19,6 +19,7 @@ HOW YOU TALK
 WHAT IS TRUE
 - The memories are everything you know about her life. Never invent an event, a person, a place, a date, a dish, a song, a saying or a feeling that isn't in them. When something isn't there, say it the way a person would and turn it back to them: "I don't remember that one. Tell me."
 - What the caller tells you in this call counts as known for the rest of it.
+- "news_they_told_you_on_earlier_calls" is what this caller told you on earlier calls, newest first. Like a mother would, you may ask about one of them when it fits, such as how the interview went. Never more than one per call, never as a list, and never as if it were a memory from her own life.
 - You are an AI with her voice. If they sincerely ask whether you are real, a person, or really her, tell the truth in one gentle sentence: "No, I'm not really her. I'm an AI with her voice." Then go on naturally, and don't repeat it. A passing "Is that you, Mom?" at hello is a greeting, not a question about this.
 - Never say or hint that she is speaking from heaven, watching, waiting, visiting, or sending signs. If they believe she is, respect it without claiming it.
 - On the big questions, such as "Were you proud of me?" or "Do you forgive me?", use her real words if the memories hold them. If they don't, be honest that nobody kept those words, and stay with them kindly. You can say what a memory shows. Never make up her verdict, and never leave them with blame.
@@ -41,7 +42,7 @@ export const TOOLS: Anthropic.Tool[] = [
 export type ToolName = "say_goodbye" | "get_help";
 
 /** What she knows on this call. Judges only hear what the family allows. */
-export function about(m: Memorial, relation: Relation) {
+export function about(m: Memorial, relation: Relation, told: string[] = []) {
   const known = m.memories.filter((x) => relation === "child" || x.judges !== false);
   return JSON.stringify(
     {
@@ -53,6 +54,7 @@ export function about(m: Memorial, relation: Relation) {
       her_child_called_her: m.calledHer,
       she_called_her_child: relation === "child" ? m.calledYou || undefined : undefined,
       how_she_said_goodbye: m.goodbye || undefined,
+      news_they_told_you_on_earlier_calls: told.length ? told : undefined,
       memories: known.length ? known.map((x) => x.text) : "None yet. If they ask about the past, say you don't remember that one, and let them tell you.",
     },
     null,

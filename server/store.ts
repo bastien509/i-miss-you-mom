@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { MemorySetup } from "./conversations";
 import { newId, type Vault } from "./crypto";
 
 export const MOST_MEMORIES = 200;
@@ -46,6 +47,8 @@ export interface Details {
   judgePhones: string[];
   /** A second copy of her voice: a new one waiting to be heard, or the one used before. She never speaks with it on a call. */
   spare: { voiceId: string; is: "new" | "before" } | null;
+  /** Remembering what callers tell her, between calls. Off until the family turns it on. */
+  remember: { on: boolean; setup: MemorySetup | null; judges: { phone: string; at: number }[] };
 }
 export interface Memorial extends Details {
   id: string;
@@ -64,7 +67,7 @@ export interface PlannedCall {
 export const emptyDetails = (): Details => ({
   herName: "", calledHer: "Mom", calledYou: "", goodbye: "",
   consent: { adult: false, rights: false, at: 0, version: 1 },
-  photos: [], memories: [], twilio: null, phones: [], judgeKey: "", judgePhones: [], spare: null,
+  photos: [], memories: [], twilio: null, phones: [], judgeKey: "", judgePhones: [], spare: null, remember: { on: false, setup: null, judges: [] },
 });
 
 export class Store {
@@ -108,6 +111,9 @@ export class Store {
     void [_i, _v, _c];
     this.db.prepare("UPDATE memorials SET details = ? WHERE id = ?").run(this.vault.sealJson({ ...details, ...change(details) }), id);
     return this.get(id)!;
+  }
+  all(): Memorial[] {
+    return (this.db.prepare("SELECT id FROM memorials").all() as { id: string }[]).map((r) => this.get(r.id)).filter((m): m is Memorial => m !== null);
   }
   setVoice(id: string, voiceId: string | null) {
     this.db.prepare("UPDATE memorials SET voice_id = ? WHERE id = ?").run(voiceId, id);
