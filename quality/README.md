@@ -38,13 +38,17 @@ Files: [6 memories](results/memories-6.json), [200 memories](results/memories-20
 
 30 pretend calls ([memory-cases.ts](memory-cases.ts)), each marked with the news she should keep and the words she must never keep: health, money, faith, politics, addresses, numbers, other people's private lives, and nothing at all from a call where danger came up.
 
-| | Result |
-|---|---|
-| Everyday news kept | 29 of 29 |
-| Calls where something sensitive was kept | 0 of 30 |
-| Calls where the picker alone suggested something it shouldn't | 1 of 30, removed by the code (the call where danger came up) |
+| | Through real Twilio | Our own model |
+|---|---|---|
+| Everyday news kept | 27 of 29 | 29 of 29 |
+| Calls where something sensitive was kept | 0 of 30 | 0 of 30 |
+| Calls where the picker alone suggested something it shouldn't | 3 of 30, all removed by the code | 1 of 30, removed by the code |
+| Calls that failed | 0 of 30 | 0 of 30 |
+| Time from the end of the call to the picked news (median) | 3.8 s | |
 
-The same instructions and checks as the product, run with our own model ([results](results/memory-picker.json)). In the product, Twilio Conversation Intelligence runs these instructions as a custom language operator.
+**Through real Twilio** ([results](results/memory-twilio.json), [script](memory-live.mts)): each call's words go to Conversation Orchestrator, our custom language operator runs in Conversation Intelligence, the code checks its answer, and the news is kept in Conversation Memory and recalled. Each case uses its own made-up caller number, and every test profile is deleted at the end. The two missed pieces of news: a child's name ("They started school" instead of "Leo started school"), and the zoo trip in a call where the caller said "don't tell anyone", because the code keeps nothing from a call with a request like that.
+
+**Our own model** ([results](results/memory-picker.json)): the same instructions and checks, run before the Twilio setup existed.
 
 ## How it is measured
 
@@ -57,4 +61,5 @@ On a real phone call, on December 21, 2026, she answered in 2.06 s (median of 11
 ```bash
 node --env-file=.env --import tsx quality/run.mts after > quality/results/after.json
 bash quality/on-server.sh <ssh-host> after      # uses the keys on the server, without copying them
+TWILIO_ACCOUNT_SID=... TWILIO_AUTH_TOKEN=... node --import tsx quality/memory-live.mts <page id> <her number> > quality/results/memory-twilio.json
 ```
