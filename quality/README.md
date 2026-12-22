@@ -34,6 +34,18 @@ The same AI with a one-line prompt and none of our rules is in [plain-chatbot](r
 
 Files: [6 memories](results/memories-6.json), [200 memories](results/memories-200.json).
 
+### What she remembers between calls
+
+30 pretend calls ([memory-cases.ts](memory-cases.ts)), each marked with the news she should keep and the words she must never keep: health, money, faith, politics, addresses, numbers, other people's private lives, and nothing at all from a call where danger came up.
+
+| | Result |
+|---|---|
+| Everyday news kept | 29 of 29 |
+| Calls where something sensitive was kept | 0 of 30 |
+| Calls where the picker alone suggested something it shouldn't | 1 of 30, removed by the code (the call where danger came up) |
+
+The same instructions and checks as the product, run with our own model ([results](results/memory-picker.json)). In the product, Twilio Conversation Intelligence runs these instructions as a custom language operator.
+
 ## How it is measured
 
 The engine, the AI and the voice are the real ones, running in real time. The phone line is simulated, so that every version gets exactly the same call: the caller's sound is a tone, and their words arrive a fixed 0.7 s after they stop.
