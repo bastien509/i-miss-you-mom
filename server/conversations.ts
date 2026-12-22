@@ -46,25 +46,58 @@ async function until<T>(get: () => Promise<T | undefined>, ms = 30_000, step = 1
 /** Creates, once, everything her memory needs in the family's own Twilio account. */
 export async function setupMemory(c: Creds, id: string): Promise<MemorySetup> {
   const name = `mom-${id}`.slice(0, 32);
-  // The store is made in the background: it is found by its name once it exists.
-  await call(c, "POST", `${MEMORY}/ControlPlane/Stores`, { displayName: name, description: "What callers told her, kept only when the family allows it." });
-  const storeId = await until(async () => (await call<{ stores?: { id: string; displayName: string }[] }>(c, "GET", `${MEMORY}/ControlPlane/Stores`)).stores?.find((s) => s.displayName === name)?.id);
-  const operator = await call<{ id: string }>(c, "POST", `${INTELLIGENCE}/ControlPlane/Operators`, {
-    displayName: "Everyday facts a mother would ask about", description: "Picks safe, everyday facts from the caller's side of a call.",
-    prompt: PICK_FACTS, outputFormat: "JSON", outputSchema: FACTS_SCHEMA,
-  });
-  const intelligence = await call<{ id: string; rules: { id: string }[] }>(c, "POST", `${INTELLIGENCE}/ControlPlane/Configurations`, {
-    displayName: name, description: "Runs once, when the call is over.",
-    rules: [{ operators: [{ id: operator.id }], triggers: [{ on: "CONVERSATION_END" }] }],
-  });
-  const made = await call<{ related?: { configurationId?: string } }>(c, "POST", `${CONVERSATIONS}/ControlPlane/Configurations`, {
-    displayName: name, description: "The caller's side of a call, sent by the app after the call.",
-    conversationGroupingType: "GROUP_BY_PARTICIPANT_ADDRESSES_AND_CHANNEL_TYPE", memoryStoreId: storeId,
-    memoryExtractionEnabled: false, intelligenceConfigurationIds: [intelligence.id],
-  });
-  const configurationId = made.related?.configurationId;
+  // The store is made in the background, and the list only gives ids: each one is opened to find ours by its name.
+  // A store left from an earlier try is used again, so no second one is made.
+  const findStore = async () => {
+    const list = (await call<{ stores?: (string | { id: string })[] }>(c, "GET", `${MEMORY}/ControlPlane/Stores?pageSize=50`)).stores ?? [];
+    for (const x of list) {
+      const store = await call<{ id: string; displayName: string; status: string }>(c, "GET", `${MEMORY}/ControlPlane/Stores/${typeof x === "string" ? x : x.id}`);
+      if (store.displayName === name && store.status === "ACTIVE") return store.id;
+    }
+  };
+  let storeId = await findStore();
+  if (!storeId) {
+    await call(c, "POST", `${MEMORY}/ControlPlane/Stores`, { displayName: name, description: "What callers told her, kept only when the family allows it." });
+    storeId = await until(findStore, 90_000, 3000);
+  }
+  // Each part is used again if an earlier try already made it, so a retry never leaves copies behind.
+  const operatorName = `Everyday facts (${name})`;
+  const operators = (await call<{ items?: { id: string; displayName: string }[] }>(c, "GET", `${INTELLIGENCE}/ControlPlane/Operators?pageSize=100`)).items ?? [];
+  const operator =
+    operators.find((o) => o.displayName === operatorName) ??
+    (await call<{ id: string }>(c, "POST", `${INTELLIGENCE}/ControlPlane/Operators`, {
+      displayName: operatorName, description: "Picks safe, everyday facts from the caller's side of a call.",
+      prompt: PICK_FACTS, outputFormat: "JSON", outputSchema: FACTS_SCHEMA,
+    }));
+  const intelligences = (await call<{ items?: { id: string; displayName: string; rules?: { id: string }[] }[] }>(c, "GET", `${INTELLIGENCE}/ControlPlane/Configurations?pageSize=100`)).items ?? [];
+  const intelligence =
+    intelligences.find((x) => x.displayName === name && x.rules?.length) ??
+    (await call<{ id: string; rules: { id: string }[] }>(c, "POST", `${INTELLIGENCE}/ControlPlane/Configurations`, {
+      displayName: name, description: "Runs once, when the call is over.",
+      rules: [{ operators: [{ id: operator.id }], triggers: [{ on: "CONVERSATION_END" }] }],
+    }));
+  const findConfiguration = async () => {
+    const list = (await call<{ configurations?: (string | { id: string; displayName?: string })[] }>(c, "GET", `${CONVERSATIONS}/ControlPlane/Configurations?pageSize=50`)).configurations ?? [];
+    for (const x of list) {
+      const one = typeof x === "string" || !x.displayName ? await call<{ id: string; displayName: string }>(c, "GET", `${CONVERSATIONS}/ControlPlane/Configurations/${typeof x === "string" ? x : x.id}`) : x;
+      if (one.displayName === name) return one.id;
+    }
+  };
+  let configurationId = await findConfiguration();
+  if (!configurationId) {
+    const made = await call<{ related?: { configurationId?: string } }>(c, "POST", `${CONVERSATIONS}/ControlPlane/Configurations`, {
+      displayName: name, description: "The caller's side of a call, sent by the app after the call.",
+      conversationGroupingType: "GROUP_BY_PARTICIPANT_ADDRESSES_AND_CHANNEL_TYPE", memoryStoreId: storeId,
+      memoryExtractionEnabled: false, intelligenceConfigurationIds: [intelligence.id],
+    });
+    configurationId = made.related?.configurationId ?? (await until(findConfiguration, 60_000, 3000));
+  }
   if (!configurationId) throw new Error("Twilio didn't return the conversation configuration.");
-  return { storeId, configurationId, operatorId: operator.id, intelligenceId: intelligence.id, ruleId: intelligence.rules[0].id };
+  // It is ready once Twilio can open it.
+  await until(() => call<{ id?: string }>(c, "GET", `${CONVERSATIONS}/ControlPlane/Configurations/${configurationId}`).then((x) => x?.id ?? configurationId, () => undefined), 60_000, 3000);
+  const ruleId = intelligence.rules?.[0]?.id;
+  if (!ruleId) throw new Error("Twilio didn't return the intelligence rule.");
+  return { storeId, configurationId, operatorId: operator.id, intelligenceId: intelligence.id, ruleId };
 }
 
 /** Removes everything setupMemory made, including every profile and what it holds. */

@@ -44,7 +44,12 @@ function cloudAnswer(c: { method: string; url: string; body: string }) {
   const p = u.pathname;
   if (c.method === "DELETE") return new Response(null, { status: 202 });
   if (p === "/v1/ControlPlane/Stores" && c.method === "POST") return Response.json({ message: "accepted", statusUrl: "x" }, { status: 202 });
-  if (p === "/v1/ControlPlane/Stores") return Response.json({ stores: [...new Set(outside.filter((o) => o.url.endsWith("/v1/ControlPlane/Stores") && o.method === "POST").map((o) => JSON.parse(o.body).displayName))].map((n) => ({ id: `mem_store_${n}`, displayName: n })) });
+  // Like the real one: the list gives only ids, and each store is opened for its name.
+  const made = [...new Set(outside.filter((o) => o.url.endsWith("/v1/ControlPlane/Stores") && o.method === "POST").map((o) => JSON.parse(o.body).displayName as string))];
+  if (p === "/v1/ControlPlane/Stores") return Response.json({ meta: { key: "stores" }, stores: made.map((n) => `mem_store_${n}`) });
+  const store = p.match(/^\/v1\/ControlPlane\/Stores\/mem_store_(.+)$/);
+  if (store && c.method === "GET") return Response.json({ id: `mem_store_${store[1]}`, displayName: store[1], status: "ACTIVE" });
+  if (/^\/v2\/ControlPlane\/Configurations\/\w+$/.test(p)) return Response.json({ id: p.split("/").at(-1) });
   if (p.endsWith("/Profiles/Lookup")) return Response.json({ normalizedValue: b.value, profiles: cloud.profiles.has(b.value) ? [cloud.profiles.get(b.value)] : [] });
   if (/\/Profiles$/.test(p)) {
     const phone = b.traits.Contact.phone;
@@ -59,6 +64,9 @@ function cloudAnswer(c: { method: string; url: string; body: string }) {
     return Response.json({}, { status: 202 });
   }
   if (prof?.[2] === "Recall") return Response.json({ observations: (cloud.observations.get(prof[1]) ?? []).slice(0, b.observationsLimit), summaries: [], communications: [] });
+  if (p === "/v3/ControlPlane/Operators" && c.method === "GET") return Response.json({ items: [] });
+  if (p === "/v3/ControlPlane/Configurations" && c.method === "GET") return Response.json({ items: [] });
+  if (p === "/v2/ControlPlane/Configurations" && c.method === "GET") return Response.json({ configurations: [] });
   if (p === "/v3/ControlPlane/Operators") return Response.json({ id: "intelligence_operator_1" }, { status: 201 });
   if (p === "/v3/ControlPlane/Configurations") return Response.json({ id: "intelligence_configuration_1", rules: [{ id: "intelligence_configurationrule_1" }] }, { status: 201 });
   if (p === "/v2/ControlPlane/Configurations") return Response.json({ statusUrl: "x", related: { configurationId: "cfg_configuration_1" } }, { status: 202 });
@@ -237,9 +245,9 @@ describe("the phone line", () => {
     expect((await refused.json()).error).toContain("AI terms");
     cloud.terms = true;
     expect(await (await call(`/api/m/${m.id}/remember`, { cookie: m.cookie, body: { on: true } })).json()).toMatchObject({ remember: { on: true, ready: true } });
-    const conf = JSON.parse(sent("/v2/ControlPlane/Configurations")[0].body);
+    const conf = JSON.parse(sent("/v2/ControlPlane/Configurations").find((o) => o.method === "POST")!.body);
     expect(conf).toMatchObject({ memoryExtractionEnabled: false, intelligenceConfigurationIds: ["intelligence_configuration_1"] });
-    expect(JSON.parse(sent("/v3/ControlPlane/Operators")[0].body).prompt).toContain("Never include: health");
+    expect(JSON.parse(sent("/v3/ControlPlane/Operators").find((o) => o.method === "POST")!.body).prompt).toContain("Never include: health");
 
     // A call: only the caller's words go to Twilio, and only safe facts are kept.
     cloud.facts = ["They start a new job at the bakery on Monday.", "They have high blood pressure.", "Their card is 4111 1111 1111 1111."];
