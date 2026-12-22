@@ -253,7 +253,13 @@ describe("a call", () => {
     await s.run(1500);
     await answered(s, "Hi.");
     await s.run(75_000);
-    expect(s.spoken).toContain("Take your time.");
+    // A mother checking on her child, in this order: are you there, what are you doing, talk to me, then goodbye.
+    const checks = s.spoken.slice(-4);
+    expect(checks[0]).toMatch(/are you (there|still there|with me)/i);
+    expect(checks[1]).toMatch(/what are you/i);
+    expect(checks[2]).toMatch(/talk to me/i);
+    expect(checks[3]).toMatch(/^I'll let you go now\./);
+    expect(s.spoken.join(" ")).not.toContain("Take your time.");
     expect(s.finish).toHaveBeenCalledTimes(1);
     expect(s.finish).toHaveBeenCalledWith("goodbye");
   });

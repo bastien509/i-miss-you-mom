@@ -2,6 +2,7 @@ import type { LiveState } from "../live";
 import type { Outcome } from "../store";
 import { Player, Sentences, VoiceDetector } from "./audio";
 import type { Brain, Reply, Turn } from "./brain";
+import { quietLine } from "./quiet";
 import { needsHelp, saysTheyAreAChild } from "./safety";
 
 export interface CallDeps {
@@ -16,6 +17,8 @@ export interface CallDeps {
   about(): string;
   opening: string;
   goodbye: string;
+  /** What she called them, used when she checks on a long silence. */
+  calledYou?: string;
   maxMs: number;
   /** Only her child can press star to add a memory. */
   canRecord: boolean;
@@ -227,12 +230,15 @@ export class MomCall {
     if (this.showing !== who) this.d.publish({ speaking: (this.showing = who) });
   }
 
-  /** Silence is part of these calls. She allows a lot of it, and never fills it with questions. */
+  /** Silence is part of these calls. She allows a lot of it, then checks on them the way a mother would. */
   private silence(ms: number) {
     this.show("nobody");
-    if (this.quietStep === 0 && ms > 9_000) this.sayLine(this.everSpoke ? "Take your time." : "I'm here. Can you hear me?");
-    else if (this.quietStep === 1 && ms > 20_000) this.sayLine("It's all right to be quiet, too.");
-    else if (this.quietStep === 2 && ms > 35_000) {
+    // Like a mother on the phone: are you there? what are you doing? talk to me. Then she lets them go.
+    // Each wait counts from the end of her last line.
+    const step = this.quietStep;
+    if ((step === 0 && ms > 9_000) || (step === 1 && ms > 11_000) || (step === 2 && ms > 12_000))
+      this.sayLine(quietLine(step as 0 | 1 | 2, { spokeYet: this.everSpoke, calledYou: this.d.calledYou ?? "" }));
+    else if (step === 3 && ms > 14_000) {
       this.outcome = this.everSpoke ? "goodbye" : "nobody";
       this.sayLine(`I'll let you go now. ${this.d.goodbye}`);
     } else return;

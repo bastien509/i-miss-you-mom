@@ -314,6 +314,7 @@ export class PhoneLine {
           about: () => about(this.store.get(m.id) ?? m, t.relation, line?.known ?? []),
           opening: t.back ? "I'm here. Take your time." : opening(m, t.relation),
           goodbye,
+          calledYou: t.relation === "child" ? m.calledYou : "",
           maxMs: config.maxCallMinutes * 60_000,
           canRecord: t.relation === "child",
           history,
