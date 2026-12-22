@@ -245,6 +245,9 @@ describe("the phone line", () => {
     expect((await refused.json()).error).toContain("AI terms");
     cloud.terms = true;
     expect(await (await call(`/api/m/${m.id}/remember`, { cookie: m.cookie, body: { on: true } })).json()).toMatchObject({ remember: { on: true, ready: true } });
+    const rule = JSON.parse(sent("/v3/ControlPlane/Configurations").find((o) => o.method === "POST")!.body).rules[0];
+    expect(rule.actions[0]).toMatchObject({ type: "WEBHOOK", method: "POST", url: expect.stringMatching(/\/voice\/\w+\/received$/) });
+    expect((await realFetch(`${base}/voice/${m.id}/received`, { method: "POST", body: "{}" })).status).toBe(204);
     const conf = JSON.parse(sent("/v2/ControlPlane/Configurations").find((o) => o.method === "POST")!.body);
     expect(conf).toMatchObject({ memoryExtractionEnabled: false, intelligenceConfigurationIds: ["intelligence_configuration_1"] });
     expect(JSON.parse(sent("/v3/ControlPlane/Operators").find((o) => o.method === "POST")!.body).prompt).toContain("Never include: health");

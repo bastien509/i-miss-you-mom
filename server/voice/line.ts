@@ -102,6 +102,8 @@ export class PhoneLine {
 
   /** Returns true when the request was for the phone line. */
   async handle(req: Req, res: Res, pathname: string) {
+    // Twilio Intelligence saying a call's facts are ready. The app fetches them itself, so nothing here is read or trusted.
+    if (req.method === "POST" && /^\/voice\/\w+\/received$/.test(pathname)) return res.writeHead(204).end(), true;
     const [, id, what] = pathname.match(/^\/voice\/(\w+)\/(incoming|outgoing|key|words|after|help|told)$/) ?? [];
     if (!id || req.method !== "POST") return false;
     const p = await form(req);

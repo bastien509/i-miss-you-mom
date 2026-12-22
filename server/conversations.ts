@@ -44,7 +44,7 @@ async function until<T>(get: () => Promise<T | undefined>, ms = 30_000, step = 1
 }
 
 /** Creates, once, everything her memory needs in the family's own Twilio account. */
-export async function setupMemory(c: Creds, id: string): Promise<MemorySetup> {
+export async function setupMemory(c: Creds, id: string, receivedUrl: string): Promise<MemorySetup> {
   const name = `mom-${id}`.slice(0, 32);
   // The store is made in the background, and the list only gives ids: each one is opened to find ours by its name.
   // A store left from an earlier try is used again, so no second one is made.
@@ -75,7 +75,8 @@ export async function setupMemory(c: Creds, id: string): Promise<MemorySetup> {
     intelligences.find((x) => x.displayName === name && x.rules?.length) ??
     (await call<{ id: string; rules: { id: string }[] }>(c, "POST", `${INTELLIGENCE}/ControlPlane/Configurations`, {
       displayName: name, description: "Runs once, when the call is over.",
-      rules: [{ operators: [{ id: operator.id }], triggers: [{ on: "CONVERSATION_END" }] }],
+      // Twilio needs somewhere to say it is done. The app reads the facts itself, so that address only says "received".
+      rules: [{ operators: [{ id: operator.id }], triggers: [{ on: "CONVERSATION_END" }], actions: [{ type: "WEBHOOK", method: "POST", url: receivedUrl }] }],
     }));
   const findConfiguration = async () => {
     const list = (await call<{ configurations?: (string | { id: string; displayName?: string })[] }>(c, "GET", `${CONVERSATIONS}/ControlPlane/Configurations?pageSize=50`)).configurations ?? [];

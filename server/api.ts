@@ -307,7 +307,7 @@ export class Api {
       if (on && !setup && c) {
         limit(req, "remember", 6, 3_600_000);
         try {
-          setup = await mind.setupMemory(c, m.id);
+          setup = await mind.setupMemory(c, m.id, `${config.publicUrl}/voice/${m.id}/received`);
         } catch (e) {
           if (e instanceof twilio.TwilioError && e.code === mind.TERMS_NOT_ACCEPTED)
             throw new HttpError(409, "Twilio needs your OK first. In the Twilio Console, accept the AI terms (the Predictive and Generative AI/ML Features Addendum), then turn this on again.");
