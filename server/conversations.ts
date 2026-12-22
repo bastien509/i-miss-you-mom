@@ -61,7 +61,8 @@ export async function setupMemory(c: Creds, id: string): Promise<MemorySetup> {
     storeId = await until(findStore, 90_000, 3000);
   }
   // Each part is used again if an earlier try already made it, so a retry never leaves copies behind.
-  const operatorName = `Everyday facts (${name})`;
+  // Twilio allows only letters, digits, spaces, "-" and "_" in these names.
+  const operatorName = `Everyday facts ${name}`;
   const operators = (await call<{ items?: { id: string; displayName: string }[] }>(c, "GET", `${INTELLIGENCE}/ControlPlane/Operators?pageSize=100`)).items ?? [];
   const operator =
     operators.find((o) => o.displayName === operatorName) ??
