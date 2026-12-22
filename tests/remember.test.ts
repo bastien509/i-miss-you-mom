@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { callerSide, isSafeFact, keepable, newOnly } from "../server/voice/remember";
+import { asksToForget, callerSide, isSafeFact, keepable, newOnly } from "../server/voice/remember";
 import { MEMORY_CASES } from "../quality/memory-cases";
 
 describe("what she may remember", () => {
+  it("keeps nothing from a call where the caller asked her to forget or keep a secret", () => {
+    for (const l of ["Please forget I told you that, it's a surprise for Sam.", "Don't tell anyone.", "It\u2019s a secret.", "Keep it between us, Mom.", "Do not remember this one.", "forget about it"])
+      expect(asksToForget(["I bought a car.", l]), l).toBe(true);
+    for (const l of ["I bought a car.", "I forgot my keys again.", "Tell Dad I said hi.", "I keep forgetting your soup recipe.", "We told the kids a secret code."])
+      expect(asksToForget([l]), l).toBe(false);
+  });
   it("keeps everyday news", () => {
     for (const f of ["They start a new job at the bakery on Monday.", "Leo started school this week.", "They want to try your apple cake on Sunday.", "Mia lost her first tooth.", "They are going to the sea in August."])
       expect(isSafeFact(f), f).toBe(true);

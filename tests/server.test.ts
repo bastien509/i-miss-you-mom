@@ -293,6 +293,13 @@ describe("the phone line", () => {
     expect(sent("/v2/Conversations").length).toBe(before);
     expect(outside.some((o) => o.body.includes("want to die"))).toBe(false);
 
+    // A caller who asks her to forget something: nothing from that call goes to Twilio.
+    const beforeSecret = sent("/v2/Conversations").length;
+    await talk("CAm4", "I bought a car. Please forget I told you that, it's a surprise.");
+    await new Promise((r) => setTimeout(r, 500));
+    expect(sent("/v2/Conversations").length).toBe(beforeSecret);
+    expect(outside.some((o) => o.body.includes("bought a car"))).toBe(false);
+
     // The family sees it, can forget one fact, or everything.
     const list = await (await call(`/api/m/${m.id}/remember`, { cookie: m.cookie })).json();
     expect(list.people[0].items.map((i: { content: string }) => i.content)).toEqual(["They start a new job at the bakery on Monday."]);

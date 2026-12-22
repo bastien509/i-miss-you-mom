@@ -42,6 +42,14 @@ const NEVER = [
 
 export const isSafeFact = (fact: string) => fact.trim().length > 0 && !NEVER.some((r) => r.test(fact));
 
+/**
+ * The caller asked her to forget something or to keep it secret. The AI is told the same, but this is checked in code:
+ * nothing from such a call is sent to Twilio or kept.
+ */
+const FORGET =
+  /\b(?:forget (?:i (?:said|told)|what i (?:said|told)|(?:all )?(?:about )?(?:that|this|it))|(?:don['\u2019]?t|do not|never) (?:remember|tell|mention|repeat)|(?:it['\u2019]?s|it is|this is|that['\u2019]?s|that is|keep (?:it|this|that)) (?:a |our )?secret|between (?:you and me|us|the two of us)|off the record)\b/i;
+export const asksToForget = (lines: string[]) => lines.some((l) => FORGET.test(l));
+
 /** Facts worth keeping, cleaned and checked. A call that moved to help leaves nothing behind. */
 export function keepable(outcome: Outcome | null, facts: unknown): string[] {
   if (outcome === "help" || !Array.isArray(facts)) return [];

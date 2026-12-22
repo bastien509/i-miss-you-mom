@@ -1,7 +1,7 @@
 import * as twilio from "../conversations";
 import type { Creds } from "../twilio";
 import type { Memorial, Store } from "../store";
-import { callerSide, keepable, newOnly } from "./remember";
+import { asksToForget, callerSide, keepable, newOnly } from "./remember";
 import type { Turn } from "./brain";
 import type { Relation } from "./persona";
 
@@ -32,8 +32,8 @@ export class Remembering {
     const s = m.remember.setup;
     const her = m.twilio?.number;
     const lines = callerSide(o.turns);
-    // Nothing at all is sent or kept from a call where danger came up.
-    if (o.helped || !this.ready(m) || !c || !s || !her || !lines.length) return;
+    // Nothing at all is sent or kept from a call where danger came up, or where the caller asked her to forget something.
+    if (o.helped || asksToForget(lines) || !this.ready(m) || !c || !s || !her || !lines.length) return;
     const { conversationId, facts } = await twilio.pickFacts(c, s, { caller: o.phone, her, lines });
     const checked = keepable(null, facts);
     if (!checked.length) return;
