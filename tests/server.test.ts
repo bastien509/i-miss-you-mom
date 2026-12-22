@@ -277,6 +277,8 @@ describe("the phone line", () => {
     const lines = sent("/Communications").map((o) => JSON.parse(o.body).content.text);
     expect(lines).toEqual(["I got the job at the bakery. My blood pressure is high though."]);
     expect(lines.join(" ")).not.toContain("You said");
+    // The caller's words don't stay at Twilio either: the conversation is deleted once the news is picked.
+    expect(outside.some((o) => o.method === "DELETE" && /\/v2\/Conversations\/conv_conversation_\d+$/.test(o.url))).toBe(true);
     expect(JSON.parse(sent("/Observations")[0].body).observations.map((o: { content: string }) => o.content)).toEqual(["They start a new job at the bakery on Monday."]);
 
     // The next call: she knows it before she answers.
@@ -309,7 +311,7 @@ describe("the phone line", () => {
     expect(await (await call(`/api/m/${m.id}/remember`, { method: "DELETE", cookie: m.cookie })).json()).toMatchObject({ remember: { on: false, ready: false } });
     expect(sent("/v1/ControlPlane/Stores/").some((o) => o.method === "DELETE")).toBe(true);
   }, 20_000);
-  it("never leaves a caller's conversation open at Twilio, even when sending the words fails", async () => {
+  it("never leaves a caller's conversation or words at Twilio, even when sending the words fails", async () => {
     const setup = { storeId: "mem_store_x", configurationId: "conv_configuration_x", operatorId: "intelligence_operator_1", intelligenceId: "i", ruleId: "r" };
     const who = { caller: "+15557770000", her: "+15557771111", lines: ["I planted tomatoes."] };
     const creds = { sid: "AC1", token: "t" };
@@ -317,9 +319,12 @@ describe("the phone line", () => {
     cloud.open.set([who.caller, who.her].sort().join(), "conv_conversation_stuck");
     expect((await twilioMemory.pickFacts(creds, setup, who)).conversationId).toMatch(/^conv_conversation_\d+$/);
     expect(outside.some((o) => o.method === "PATCH" && o.url.endsWith("/conv_conversation_stuck"))).toBe(true);
+    expect(outside.some((o) => o.method === "DELETE" && o.url.endsWith("/conv_conversation_stuck"))).toBe(true);
     // A failure while sending the words still closes the conversation, so the next call works.
     cloud.wordsFail = true;
+    const deletesBefore = outside.filter((o) => o.method === "DELETE" && o.url.includes("/v2/Conversations/")).length;
     await expect(twilioMemory.pickFacts(creds, setup, who)).rejects.toThrow("Something went wrong");
+    expect(outside.filter((o) => o.method === "DELETE" && o.url.includes("/v2/Conversations/")).length).toBe(deletesBefore + 1);
     cloud.wordsFail = false;
     expect(cloud.open.size).toBe(0);
     await expect(twilioMemory.pickFacts(creds, setup, who)).resolves.toBeTruthy();

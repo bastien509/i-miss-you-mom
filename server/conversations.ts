@@ -158,6 +158,7 @@ export async function pickFacts(c: Creds, s: MemorySetup, o: { caller: string; h
     const stuck = e instanceof TwilioError && /Address mapping already exists/i.test(e.message) ? e.message.match(/conv_conversation_\w+/)?.[0] : undefined;
     if (!stuck) throw e;
     await close(stuck);
+    await forgetConversation(c, stuck).catch(() => null);
     conv = await open();
   }
   try {
@@ -174,18 +175,27 @@ export async function pickFacts(c: Creds, s: MemorySetup, o: { caller: string; h
       });
   } catch (e) {
     await close(conv.id).catch(() => null);
+    await forgetConversation(c, conv.id).catch(() => null);
     throw e;
   }
   await close(conv.id);
-  // The rule runs when the conversation ends. Asking for it once more makes sure it runs for one made by the app.
-  await call(c, "POST", `${INTELLIGENCE}/RuleExecutions`, { intelligenceConfigurationId: s.intelligenceId, ruleId: s.ruleId, conversationId: conv.id }).catch(() => null);
-  const result = await until(async () => {
-    const r = await call<{ items?: { operator?: { id: string }; result?: unknown }[] }>(c, "GET", `${INTELLIGENCE}/OperatorResults?conversationId=${encodeURIComponent(conv.id)}`);
-    return r.items?.find((x) => x.operator?.id === s.operatorId);
-  }, 90_000, 3000);
-  const facts = (result.result as { facts?: unknown } | undefined)?.facts;
-  return { conversationId: conv.id, facts };
+  try {
+    // The rule runs when the conversation ends. Asking for it once more makes sure it runs for one made by the app.
+    await call(c, "POST", `${INTELLIGENCE}/RuleExecutions`, { intelligenceConfigurationId: s.intelligenceId, ruleId: s.ruleId, conversationId: conv.id }).catch(() => null);
+    const result = await until(async () => {
+      const r = await call<{ items?: { operator?: { id: string }; result?: unknown }[] }>(c, "GET", `${INTELLIGENCE}/OperatorResults?conversationId=${encodeURIComponent(conv.id)}`);
+      return r.items?.find((x) => x.operator?.id === s.operatorId);
+    }, 90_000, 3000);
+    const facts = (result.result as { facts?: unknown } | undefined)?.facts;
+    return { conversationId: conv.id, facts };
+  } finally {
+    // The caller's words are not kept anywhere, not even in the family's Twilio account: only the checked news is.
+    await forgetConversation(c, conv.id).catch(() => null);
+  }
 }
+
+/** Deletes a conversation and the caller's words in it. */
+export const forgetConversation = (c: Creds, id: string) => call(c, "DELETE", `${CONVERSATIONS}/Conversations/${id}`);
 
 /** Keeps checked facts on the caller's profile. */
 export async function keep(c: Creds, s: MemorySetup, profileId: string, facts: string[], conversationId: string) {
