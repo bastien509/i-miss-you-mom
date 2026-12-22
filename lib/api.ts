@@ -35,6 +35,8 @@ export interface FamilyMemorial extends Memorial {
   /** A second copy of her voice: a new one waiting to be heard, or the one used before. */
   spareVoice: "new" | "before" | null;
   mostMemories: number;
+  /** Remembering what callers tell her, between calls. */
+  remember: { on: boolean; ready: boolean };
   phones: string[];
   judgeKey: string;
   twilio: { sid: string | null; number: string } | null;

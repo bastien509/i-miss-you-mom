@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api, type FamilyMemorial, type Memory } from "@/lib/api";
+import { FromCalls } from "./from-calls";
 import { Panel, useAction, type Props } from "./shared";
 
 /** Questions that bring small, real things back. Those are what she speaks from best. */
@@ -93,6 +94,7 @@ export function Memories({ m, set }: Props) {
         </ul>
       )}
       {words && !shown.length && <p role="status" className="mt-6 text-xl">None of her memories has those words. Maybe it&apos;s one to add.</p>}
+      {m.twilio && <FromCalls m={m} set={set} />}
     </Panel>
   );
 }
