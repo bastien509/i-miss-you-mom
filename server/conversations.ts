@@ -139,18 +139,44 @@ export const forgetProfile = (c: Creds, s: MemorySetup, profileId: string) => ca
  * Nothing is written to Memory here: the app checks the facts first.
  */
 export async function pickFacts(c: Creds, s: MemorySetup, o: { caller: string; her: string; lines: string[] }): Promise<{ conversationId: string; facts: unknown }> {
-  const conv = await call<{ id: string }>(c, "POST", `${CONVERSATIONS}/Conversations`, {
-    configurationId: s.configurationId,
-    participants: [
-      { type: "CUSTOMER", addresses: [{ channel: "VOICE", address: o.caller }] },
-      { type: "AI_AGENT", addresses: [{ channel: "VOICE", address: o.her }] },
-    ],
-  });
-  for (const text of o.lines)
-    await call(c, "POST", `${CONVERSATIONS}/Conversations/${conv.id}/Communications`, {
-      author: { address: o.caller, channel: "VOICE" }, recipients: [{ address: o.her, channel: "VOICE" }], content: { type: "TEXT", text },
+  type Person = { id: string; type: string };
+  const open = () =>
+    call<{ id: string; participants?: Person[] }>(c, "POST", `${CONVERSATIONS}/Conversations`, {
+      configurationId: s.configurationId,
+      participants: [
+        { type: "CUSTOMER", addresses: [{ channel: "VOICE", address: o.caller }] },
+        { type: "AI_AGENT", addresses: [{ channel: "VOICE", address: o.her }] },
+      ],
     });
-  await call(c, "PATCH", `${CONVERSATIONS}/Conversations/${conv.id}`, { status: "CLOSED" });
+  const close = (id: string) => call(c, "PATCH", `${CONVERSATIONS}/Conversations/${id}`, { status: "CLOSED" });
+  let conv: Awaited<ReturnType<typeof open>>;
+  try {
+    conv = await open();
+  } catch (e) {
+    // Twilio keeps one open conversation per caller. One left open by an earlier failure would block every later call,
+    // so it is closed and the new one made again.
+    const stuck = e instanceof TwilioError && /Address mapping already exists/i.test(e.message) ? e.message.match(/conv_conversation_\w+/)?.[0] : undefined;
+    if (!stuck) throw e;
+    await close(stuck);
+    conv = await open();
+  }
+  try {
+    // Each line names who said it, by the participant ids Twilio gave the conversation.
+    const people = conv.participants ?? (await call<{ participants?: Person[] }>(c, "GET", `${CONVERSATIONS}/Conversations/${conv.id}/Participants`)).participants ?? [];
+    const caller = people.find((x) => x.type === "CUSTOMER")?.id;
+    const her = people.find((x) => x.type === "AI_AGENT")?.id;
+    if (!caller || !her) throw new Error("Twilio didn't return the call's participants.");
+    for (const text of o.lines)
+      await call(c, "POST", `${CONVERSATIONS}/Conversations/${conv.id}/Communications`, {
+        author: { address: o.caller, channel: "VOICE", participantId: caller },
+        recipients: [{ address: o.her, channel: "VOICE", participantId: her }],
+        content: { type: "TEXT", text },
+      });
+  } catch (e) {
+    await close(conv.id).catch(() => null);
+    throw e;
+  }
+  await close(conv.id);
   // The rule runs when the conversation ends. Asking for it once more makes sure it runs for one made by the app.
   await call(c, "POST", `${INTELLIGENCE}/RuleExecutions`, { intelligenceConfigurationId: s.intelligenceId, ruleId: s.ruleId, conversationId: conv.id }).catch(() => null);
   const result = await until(async () => {

@@ -11,6 +11,7 @@ import { createApp } from "../server/app";
 import { config } from "../server/config";
 import { Vault } from "../server/crypto";
 import { Store, type TwilioLink } from "../server/store";
+import * as twilioMemory from "../server/conversations";
 
 const TOKEN = "a".repeat(32);
 const SID = `AC${"b".repeat(32)}`;
@@ -36,7 +37,7 @@ let outside: { method: string; url: string; body: string }[] = [];
 let twilioRefuses = "";
 let copies = 0;
 /** A pretend Twilio Conversations suite: Memory, Orchestrator and Intelligence. */
-const cloud = { terms: true, facts: [] as unknown[], profiles: new Map<string, string>(), observations: new Map<string, { id: string; content: string; occurredAt: string }[]>() };
+const cloud = { terms: true, facts: [] as unknown[], profiles: new Map<string, string>(), observations: new Map<string, { id: string; content: string; occurredAt: string }[]>(), open: new Map<string, string>(), conversations: 0, wordsFail: false };
 function cloudAnswer(c: { method: string; url: string; body: string }) {
   if (!cloud.terms) return Response.json({ message: "Terms of service have not been accepted.", code: 20003 }, { status: 401 });
   const b = c.body ? JSON.parse(c.body) : {};
@@ -70,7 +71,24 @@ function cloudAnswer(c: { method: string; url: string; body: string }) {
   if (p === "/v3/ControlPlane/Operators") return Response.json({ id: "intelligence_operator_1" }, { status: 201 });
   if (p === "/v3/ControlPlane/Configurations") return Response.json({ id: "intelligence_configuration_1", rules: [{ id: "intelligence_configurationrule_1" }] }, { status: 201 });
   if (p === "/v2/ControlPlane/Configurations") return Response.json({ statusUrl: "x", related: { configurationId: "cfg_configuration_1" } }, { status: 202 });
-  if (p === "/v2/Conversations") return Response.json({ id: "conv_conversation_1" }, { status: 201 });
+  // Like the real one: one open conversation per caller, and every line must name its participants.
+  if (p === "/v2/Conversations" && c.method === "POST") {
+    const who = b.participants.map((x: { addresses: { address: string }[] }) => x.addresses[0].address).sort().join();
+    const stuck = cloud.open.get(who);
+    if (stuck) return Response.json({ code: 409, message: `Address mapping already exists on conversation ${stuck}. Close the existing conversation before creating a new one with the same participants.` }, { status: 409 });
+    const id = `conv_conversation_${++cloud.conversations}`;
+    cloud.open.set(who, id);
+    return Response.json({ id, participants: b.participants.map((x: { type: string }, i: number) => ({ id: `conv_participant_${cloud.conversations}_${i}`, type: x.type })) }, { status: 201 });
+  }
+  const conv = p.match(/^\/v2\/Conversations\/(conv_conversation_\w+)$/);
+  if (conv && c.method === "PATCH") {
+    for (const [who, id] of cloud.open) if (id === conv[1]) cloud.open.delete(who);
+    return Response.json({ id: conv[1], status: b.status });
+  }
+  if (p.endsWith("/Communications")) {
+    if (!b.author?.participantId || !b.recipients?.[0]?.participantId) return Response.json({ code: 400, message: "Validation failed: author.participantId must not be null" }, { status: 400 });
+    if (cloud.wordsFail) return Response.json({ code: 500, message: "Something went wrong." }, { status: 500 });
+  }
   if (p === "/v3/OperatorResults") return Response.json({ items: [{ operator: { id: "intelligence_operator_1" }, result: { facts: cloud.facts } }] });
   return Response.json({}, { status: 201 });
 }
@@ -284,6 +302,21 @@ describe("the phone line", () => {
     expect(await (await call(`/api/m/${m.id}/remember`, { method: "DELETE", cookie: m.cookie })).json()).toMatchObject({ remember: { on: false, ready: false } });
     expect(sent("/v1/ControlPlane/Stores/").some((o) => o.method === "DELETE")).toBe(true);
   }, 20_000);
+  it("never leaves a caller's conversation open at Twilio, even when sending the words fails", async () => {
+    const setup = { storeId: "mem_store_x", configurationId: "conv_configuration_x", operatorId: "intelligence_operator_1", intelligenceId: "i", ruleId: "r" };
+    const who = { caller: "+15557770000", her: "+15557771111", lines: ["I planted tomatoes."] };
+    const creds = { sid: "AC1", token: "t" };
+    // A conversation left open by an earlier crash is closed, and the new one goes through.
+    cloud.open.set([who.caller, who.her].sort().join(), "conv_conversation_stuck");
+    expect((await twilioMemory.pickFacts(creds, setup, who)).conversationId).toMatch(/^conv_conversation_\d+$/);
+    expect(outside.some((o) => o.method === "PATCH" && o.url.endsWith("/conv_conversation_stuck"))).toBe(true);
+    // A failure while sending the words still closes the conversation, so the next call works.
+    cloud.wordsFail = true;
+    await expect(twilioMemory.pickFacts(creds, setup, who)).rejects.toThrow("Something went wrong");
+    cloud.wordsFail = false;
+    expect(cloud.open.size).toBe(0);
+    await expect(twilioMemory.pickFacts(creds, setup, who)).resolves.toBeTruthy();
+  });
   it("saves a memory told by phone, as private", async () => {
     const m = make();
     await hook(`/voice/${m.id}/incoming`, { CallSid: "CA9", From: "+15551230000" });
