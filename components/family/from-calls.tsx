@@ -47,8 +47,8 @@ export function FromCalls({ m, set }: Props) {
       <ul className="mt-4 grid max-w-2xl list-disc gap-1 pl-6 text-muted-foreground">
         <li>After the call, Twilio&apos;s AI picks only everyday news from what you said. Her own words are never sent.</li>
         <li>Our code then removes anything about health, money, faith, politics, addresses or other people&apos;s private lives.</li>
-        <li>Nothing at all is kept from a call where you needed help.</li>
-        <li>It stays in your own Twilio account until you delete it here.</li>
+        <li>Nothing at all is kept from a call where you needed help, or asked her to forget something.</li>
+        <li>Then the call&apos;s words are deleted from Twilio. Only the news stays, in your own Twilio account, until you delete it here.</li>
         {m.featured && <li>Judges&apos; calls are remembered too, so they can try it, and forgotten after 7 days.</li>}
       </ul>
       <label className="mt-6 flex w-fit items-center gap-4 text-xl font-semibold">
